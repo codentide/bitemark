@@ -137,6 +137,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 
 priv fn gray(level: u8) -> ui.Color { ui.Color.srgb(level, level, level, 1.0) }
 
+priv fn brand_red() -> ui.Color { ui.Color.srgb(bitemark.core.RED.r, bitemark.core.RED.g, bitemark.core.RED.b, 1.0) }
+
 priv fn bar(s: State, mut v: ui.View<Msg>) {
     let text = strings(s.lang)
     // The left padding leaves room for the window buttons.
@@ -245,7 +247,7 @@ priv fn field(s: State, mut v: ui.View<Msg>, typing: Typing, origin: ui.canvas.P
     let margin = bitemark.core.text_margin(text_px(s))
     let left = std.num.max(origin.x + (typing.at.x + margin).to_f32() * s.scale, 0.0)
     let top = std.num.max(origin.y + typing.at.y.to_f32() * s.scale - 2.0, 0.0)
-    let red = ui.Color.srgb(255, 45, 85, 1.0)
+    let red = brand_red()
     let none = Option.Some(ui.Color.clear())
     let st = v.style(ui.Style {
         pad: ui.Insets {},
@@ -393,7 +395,7 @@ priv fn point(v: bitemark.core.Vertex, origin: ui.canvas.Pt, scale: f32) -> ui.c
 }
 
 priv fn tri(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas.Pt, sharp: u32) {
-    let ink = ui.Color.srgb(255, 45, 85, 1.0)
+    let ink = brand_red()
     c.tri(a, b, p, ink, ink, ink, sharp)
 }
 

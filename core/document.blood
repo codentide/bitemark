@@ -11,6 +11,11 @@ namespace bitemark.core
 /// A corner of a filled shape, in image pixel coordinates.
 @derive(Copy, Eq) pub struct Vertex { pub x: f64, pub y: f64 }
 
+@derive(Copy, Eq) pub struct Rgb { pub r: u8, pub g: u8, pub b: u8 }
+
+/// The red of the brand, which every annotation takes.
+pub const RED: Rgb = Rgb { r: 220, g: 34, b: 60 }
+
 /// `width` is the stroke width in image pixels. `Frame` is a box: `line` holds two
 /// opposite corners, in any order. In a `Text`, `at` is the top left corner of its bitmap,
 /// `px` the font size in image pixels, and `w` and `h` what `text_size` gave.
@@ -52,18 +57,18 @@ pub fn arrow_outline(line: Line, width: i64) -> [Vertex; 7] {
     let w = limited(width).to_f64()
     // Short arrows shrink as a whole, so the head never gets longer than the line.
     let k = std.f64.min(1.0, len / (5.0 * w))
-    let head = 3.4 * w * k
+    let head = 2.6 * w * k
     let dir = Vertex { x: dx / len, y: dy / len }
-    let neck = len - 0.88 * head
+    let neck = len - 0.84 * head
     let barb = len - head
     [
-        along(from, dir, 0.0, 0.2 * w * k),
-        along(from, dir, neck, 0.5 * w * k),
-        along(from, dir, barb, 1.6 * w * k),
+        along(from, dir, 0.0, 0.24 * w * k),
+        along(from, dir, neck, 0.24 * w * k),
+        along(from, dir, barb, 1.0 * w * k),
         tip,
-        along(from, dir, barb, -1.6 * w * k),
-        along(from, dir, neck, -0.5 * w * k),
-        along(from, dir, 0.0, -0.2 * w * k),
+        along(from, dir, barb, -1.0 * w * k),
+        along(from, dir, neck, -0.24 * w * k),
+        along(from, dir, 0.0, -0.24 * w * k),
     ]
 }
 

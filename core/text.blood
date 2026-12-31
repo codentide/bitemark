@@ -56,15 +56,15 @@ pub fn text_bitmap(font: [u8], content: str, px: i64, w: i64, h: i64) -> Bitmap 
         // The canvas refuses absurd sizes, so it goes before anything else is sized by them.
         let canvas = svg.canvas_try_new(wide, high)?
         let scratch = svg.raster_scratch_new(wide, high)
-        svg.raster_fill_solid(mut canvas, sink.path, svg.tf_identity(), .NonZero, svg.pack_premul_rgba(svg.rgba(255, 45, 85, 255)), mut scratch)
+        svg.raster_fill_solid(mut canvas, sink.path, svg.tf_identity(), .NonZero, svg.pack_premul_rgba(svg.rgba(RED.r, RED.g, RED.b, 255)), mut scratch)
         let surface = svg.canvas_into_surface(move canvas)
         let pixels = std.mem.take(mut surface.pixels)
         // The window interpolates straight alpha, so a clear pixel without the color would darken the
         // edges of a scaled text. It also undoes the rounding of faint pixels by the rasterizer.
         for i in 0..wide * high {
-            pixels[i * 4] = 255
-            pixels[i * 4 + 1] = 45
-            pixels[i * 4 + 2] = 85
+            pixels[i * 4] = RED.r
+            pixels[i * 4 + 1] = RED.g
+            pixels[i * 4 + 2] = RED.b
         }
         Bitmap { w: wide, h: high, pixels: pixels }
     } catch {

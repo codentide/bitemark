@@ -76,9 +76,9 @@ priv fn paint_frame(mut target: image.Image, canvas: Rect, sides: [Rect; 4]) {
         for y in area.y..area.y + area.h {
             for x in area.x..area.x + area.w {
                 let at = (((y - canvas.y) * stride + x - canvas.x) * 4).to_u64()
-                target.pixels[at] = 255
-                target.pixels[at + 1] = 45
-                target.pixels[at + 2] = 85
+                target.pixels[at] = RED.r
+                target.pixels[at + 1] = RED.g
+                target.pixels[at + 2] = RED.b
                 target.pixels[at + 3] = 255
             }
         }
@@ -103,7 +103,7 @@ priv fn paint_arrow(mut target: image.Image, canvas: Rect, outline: [Vertex; 7],
 
     let mask = svg.canvas_try_new(w, h)?
     let scratch = svg.raster_scratch_new(w, h)
-    svg.raster_fill_solid(mut mask, path, svg.tf_identity(), .NonZero, svg.pack_premul_rgba(svg.rgba(255, 45, 85, 255)), mut scratch)
+    svg.raster_fill_solid(mut mask, path, svg.tf_identity(), .NonZero, svg.pack_premul_rgba(svg.rgba(RED.r, RED.g, RED.b, 255)), mut scratch)
 
     let stride = target.w.to_u64()
     let left = (area.x - canvas.x).to_u64()
@@ -152,9 +152,9 @@ priv fn blend(mut pixels: Vec<u8>, at: u64, alpha: u8, light: [f64]) {
     if alpha == 0 { return }
     // Most pixels of a shape are solid: they need no math.
     if alpha == 255 {
-        pixels[at] = 255
-        pixels[at + 1] = 45
-        pixels[at + 2] = 85
+        pixels[at] = RED.r
+        pixels[at + 1] = RED.g
+        pixels[at + 2] = RED.b
         pixels[at + 3] = 255
         return
     }
@@ -164,8 +164,8 @@ priv fn blend(mut pixels: Vec<u8>, at: u64, alpha: u8, light: [f64]) {
     let total = over + under
     let top = over.to_f64() / total.to_f64()
     let bottom = under.to_f64() / total.to_f64()
-    pixels[at] = srgb(light[255] * top + light[pixels[at].to_u64()] * bottom)
-    pixels[at + 1] = srgb(light[45] * top + light[pixels[at + 1].to_u64()] * bottom)
-    pixels[at + 2] = srgb(light[85] * top + light[pixels[at + 2].to_u64()] * bottom)
+    pixels[at] = srgb(light[RED.r.to_u64()] * top + light[pixels[at].to_u64()] * bottom)
+    pixels[at + 1] = srgb(light[RED.g.to_u64()] * top + light[pixels[at + 1].to_u64()] * bottom)
+    pixels[at + 2] = srgb(light[RED.b.to_u64()] * top + light[pixels[at + 2].to_u64()] * bottom)
     pixels[at + 3] = ((total + 127) / 255).to_u8()
 }

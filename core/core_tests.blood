@@ -54,7 +54,7 @@ priv fn rgba_at(img: image.Image, x: u64, y: u64) -> [u8; 4] {
 }
 
 priv fn red_at(img: image.Image, x: u64, y: u64) -> bool {
-    rgba_at(img, x, y) == [255u8, 45u8, 85u8, 255u8]
+    rgba_at(img, x, y) == [RED.r, RED.g, RED.b, 255u8]
 }
 
 priv fn near(v: Vertex, x: f64, y: f64) -> bool {
@@ -64,38 +64,48 @@ priv fn near(v: Vertex, x: f64, y: f64) -> bool {
 }
 
 test "the outline of a horizontal arrow" {
-    // Width 5 and length 100: a full head of 17 pixels.
+    // Width 5 and length 100: a full head of 13 pixels.
     let o = arrow_outline(line(0, 0, 100, 0), 5)
-    assert near(o[0], 0.0, 1.0)
-    assert near(o[1], 85.04, 2.5)
-    assert near(o[2], 83.0, 8.0)
+    assert near(o[0], 0.0, 1.2)
+    assert near(o[1], 89.08, 1.2)
+    assert near(o[2], 87.0, 5.0)
     assert near(o[3], 100.0, 0.0)
-    assert near(o[4], 83.0, -8.0)
-    assert near(o[5], 85.04, -2.5)
-    assert near(o[6], 0.0, -1.0)
+    assert near(o[4], 87.0, -5.0)
+    assert near(o[5], 89.08, -1.2)
+    assert near(o[6], 0.0, -1.2)
 }
 
 test "the outline turns with a diagonal arrow" {
     let o = arrow_outline(line(0, 0, 60, 80), 5)
-    assert near(o[0], -0.8, 0.6)
-    assert near(o[1], 49.024, 69.532)
-    assert near(o[2], 43.4, 71.2)
+    assert near(o[0], -0.96, 0.72)
+    assert near(o[1], 52.488, 71.984)
+    assert near(o[2], 48.2, 72.6)
     assert near(o[3], 60.0, 80.0)
-    assert near(o[4], 56.2, 61.6)
-    assert near(o[5], 53.024, 66.532)
-    assert near(o[6], 0.8, -0.6)
+    assert near(o[4], 56.2, 66.6)
+    assert near(o[5], 54.408, 70.544)
+    assert near(o[6], 0.96, -0.72)
 }
 
 test "a short arrow shrinks as a whole" {
-    // Width 10 and length 25: k is one half, so the head is 17 pixels.
+    // Width 10 and length 25: k is one half, so the head is 13 pixels.
     let o = arrow_outline(line(0, 0, 25, 0), 10)
-    assert near(o[0], 0.0, 1.0)
-    assert near(o[1], 10.04, 2.5)
-    assert near(o[2], 8.0, 8.0)
+    assert near(o[0], 0.0, 1.2)
+    assert near(o[1], 14.08, 1.2)
+    assert near(o[2], 12.0, 5.0)
     assert near(o[3], 25.0, 0.0)
-    assert near(o[4], 8.0, -8.0)
-    assert near(o[5], 10.04, -2.5)
-    assert near(o[6], 0.0, -1.0)
+    assert near(o[4], 12.0, -5.0)
+    assert near(o[5], 14.08, -1.2)
+    assert near(o[6], 0.0, -1.2)
+}
+
+test "the body of an arrow is even and its head symmetric" {
+    // Along a horizontal line, x is the distance along it and y the distance to its side.
+    let o = arrow_outline(line(0, 0, 200, 0), 9)
+    assert near(o[1], o[1].x, o[0].y) && near(o[5], o[5].x, o[6].y)
+    assert near(o[6], o[0].x, -o[0].y)
+    assert near(o[5], o[1].x, -o[1].y)
+    assert near(o[4], o[2].x, -o[2].y)
+    assert near(o[3], 200.0, 0.0)
 }
 
 test "a zero length arrow is a single point that paints and grows nothing" {
@@ -110,7 +120,7 @@ test "a zero length arrow is a single point that paints and grows nothing" {
 }
 
 test "bounds hold the whole outline and the whole box" {
-    assert bounds(arrow(0, 0, 100, 0, 5)) == Rect { x: 0, y: -8, w: 100, h: 16 }
+    assert bounds(arrow(0, 0, 100, 0, 5)) == Rect { x: 0, y: -5, w: 100, h: 10 }
     assert bounds(box_of(10, 20, 40, 60, 4)) == Rect { x: 8, y: 18, w: 34, h: 44 }
 }
 
@@ -121,7 +131,7 @@ test "arrows are painted in the brand red with smooth edges" {
     for y in 0..100u64 {
         for x in 0..100u64 {
             let red = rgba_at(out, x, y)[0]
-            if red > 0 && red < 255 { edges += 1 }
+            if red > 0 && red < RED.r { edges += 1 }
             if red_at(out, x, y) { full += 1 }
         }
     }
@@ -226,24 +236,24 @@ test "the blend is source-over for straight alpha, in linear light" {
 
     let opaque: Vec<u8> = [0u8, 0u8, 0u8, 255u8]
     blend(mut opaque, 0, 128, light.view_of())
-    assert opaque == [188u8, 30u8, 60u8, 255u8]
+    assert opaque == [162u8, 22u8, 42u8, 255u8]
 
     // What the window shows for this edge pixel over white.
     let white: Vec<u8> = [255u8, 255u8, 255u8, 255u8]
     blend(mut white, 0, 159, light.view_of())
-    assert white == [255u8, 168u8, 176u8, 255u8]
+    assert white == [234u8, 167u8, 171u8, 255u8]
 
     let mixed: Vec<u8> = [200u8, 100u8, 50u8, 255u8]
     blend(mut mixed, 0, 64, light.view_of())
-    assert mixed == [216u8, 90u8, 61u8, 255u8]
+    assert mixed == [205u8, 89u8, 53u8, 255u8]
 
     let clear: Vec<u8> = [10u8, 20u8, 30u8, 0u8]
     blend(mut clear, 0, 128, light.view_of())
-    assert clear == [255u8, 45u8, 85u8, 128u8]
+    assert clear == [RED.r, RED.g, RED.b, 128u8]
 
     let half: Vec<u8> = [0u8, 0u8, 0u8, 128u8]
     blend(mut half, 0, 128, light.view_of())
-    assert half == [213u8, 36u8, 70u8, 192u8]
+    assert half == [184u8, 27u8, 49u8, 192u8]
 
     let kept: Vec<u8> = [10u8, 20u8, 30u8, 40u8]
     blend(mut kept, 0, 0, light.view_of())
@@ -251,7 +261,7 @@ test "the blend is source-over for straight alpha, in linear light" {
 
     let covered: Vec<u8> = [10u8, 20u8, 30u8, 40u8]
     blend(mut covered, 0, 255, light.view_of())
-    assert covered == [255u8, 45u8, 85u8, 255u8]
+    assert covered == [RED.r, RED.g, RED.b, 255u8]
 }
 
 test "every sRGB value survives the trip through linear light" {
@@ -268,7 +278,7 @@ test "an arrow over transparent pixels keeps its color and a soft alpha" {
         for x in 0..100u64 {
             let p = rgba_at(out, x, y)
             if p[3] > 0 && p[3] < 255 {
-                assert p[0] == 255 && p[1] == 45 && p[2] == 85
+                assert p[0] == RED.r && p[1] == RED.g && p[2] == RED.b
                 soft += 1
             }
         }
