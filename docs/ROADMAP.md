@@ -77,7 +77,14 @@ Decidido por Marco al probar M0:
 
 - Flecha, cuadro y texto son modos que se activan, como en Shottr.
 - Empezar otra flecha no borra la anterior (en M0 la reemplaza).
-- La flecha se mejora visualmente. Falta definir cómo se ve y en qué hito.
+- La flecha se mejora visualmente, con Shottr como referencia.
+- Mover y estirar una anotación ya puesta espera a después de M1. Falta definir en qué hito.
+
+Propuesto, a cerrar en `/blueprint` con un mock:
+
+- Barra arriba con los modos y el activo resaltado; Copiar y Guardar en la misma barra.
+- Flecha rellena: cola fina que se ensancha hacia una punta triangular sólida, igual en pantalla y en el PNG.
+- Probar primero cómo se pinta texto en el PNG, antes de armar la barra.
 
 Se verifica:
 
