@@ -6,4 +6,4 @@ priv fn windows_copy_png(_png: [u8]) fails { Error } { fail Error.Unsupported }
 
 priv fn windows_locale() -> str { "en" }
 
-priv fn windows_font() -> Font fails { Error } { fail Error.Unsupported }
+priv fn windows_fonts() -> Fonts fails { Error } { fail Error.Unsupported }

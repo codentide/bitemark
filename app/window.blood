@@ -74,12 +74,23 @@ priv fn measures(font: [u8]) -> bool {
     true
 }
 
-/// Registers the font of the texts in the window. Without it there is no text tool.
-priv fn register(mut s: State, mut win: ui.Window, font: bitemark.platform.Font) needs { ui.WindowHost } {
-    if !measures(font.bytes.view_of()) || !win.font(ui.FACE_USER, font.path, 3u8) { return }
-    // With kerning the text would change width when it is confirmed. Nothing to do if refused.
-    let _ = win.font_features(ui.FACE_USER, "kern=0")
-    s.font = bitemark.platform.Font { path: font.path.clone(), bytes: font.bytes.clone() }
+/// Registers the file `path` as the face `face` of the window. False if there is none or it is refused.
+priv fn add_face(mut win: ui.Window, face: u8, path: str, weight: u8) -> bool needs { ui.WindowHost } {
+    if path.is_empty() || !win.font(face, path, weight) { return false }
+    // With kerning or ligatures the text would look different when it is confirmed. Nothing to do if refused.
+    let _ = win.font_features(face, "kern=0,calt=0")
+    true
+}
+
+/// Registers the fonts in the window. Without a bold one that can measure there is no text tool.
+priv fn register(mut s: State, mut win: ui.Window, fonts: bitemark.platform.Fonts) needs { ui.WindowHost } {
+    let bold = ui.FACE_USER
+    if measures(fonts.bold.bytes.view_of()) && add_face(mut win, bold, fonts.bold.path, 3u8) {
+        s.faces.bold = bold
+        s.font = bitemark.platform.Font { path: fonts.bold.path.clone(), bytes: fonts.bold.bytes.clone() }
+    }
+    let regular = ui.FACE_USER + 1u8
+    if add_face(mut win, regular, fonts.regular, 0u8) { s.faces.regular = regular }
 }
 
 /// The image of a text, or none if it cannot be painted.
@@ -111,15 +122,10 @@ priv fn refresh(mut s: State, mut win: ui.Window, move stale: Stale, font: [u8])
 }
 
 /// Shows the editor over `source` until the user closes it.
-pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host, ui.WindowHost } {
+pub fn run(source: image.Image, lang: Lang, fonts: bitemark.platform.Fonts) needs { std.sys.Fs, ui.desktop.Host, ui.WindowHost } {
     // The density of the screen is only known once the window is open: start as if it were 2x.
     let state = State { lang: lang }
     fit(mut state, source.w, source.h, 2.0)
-    // Without a font the editor still opens: only what has a text fails to export.
-    let font = bitemark.platform.font() catch {
-        bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => bitemark.platform.Font {},
-    }
-
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
     let uploaded = false
@@ -140,7 +146,7 @@ pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host,
             let _ = runner.with_window(ui.app.MAIN) { win =>
                 state.image = win.upload_image(source.pixels.view_of(), source.w.to_u64(), source.h.to_u64())
                 state.checks = win.upload_image(checks.view_of(), TILE, TILE)
-                register(mut state, mut win, font)
+                register(mut state, mut win, fonts)
                 if win.window_display() is .Some(display) {
                     if display.scale > 0.0 && display.scale != 2.0 {
                         fit(mut state, source.w, source.h, display.scale)
@@ -160,11 +166,11 @@ pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host,
         }
         let stale = match_previews(state)
         if stale.keep < state.previews.len() || !stale.fresh.is_empty() {
-            let _ = runner.with_window(ui.app.MAIN) { win => refresh(mut state, mut win, move stale, font.bytes.view_of()) }
+            let _ = runner.with_window(ui.app.MAIN) { win => refresh(mut state, mut win, move stale, fonts.bold.bytes.view_of()) }
             runner.invalidate_all()
         }
         if state.request != .None {
-            perform(mut state, source, font.bytes.view_of())
+            perform(mut state, source, fonts.bold.bytes.view_of())
             runner.invalidate_all()
         }
     }

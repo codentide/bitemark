@@ -8,12 +8,36 @@ pub enum Capture { Taken { png: Vec<u8> }, Cancelled }
 /// The font that texts are drawn with. No bytes means that none was loaded.
 pub struct Font { pub path: str = "", pub bytes: Vec<u8> = [] }
 
-/// Reads the system font.
-pub fn font() -> Font needs { std.sys.Fs } fails { Error } {
+/// The fonts that come with the program. `regular` is only a path, for the window to register.
+pub struct Fonts { pub regular: str = "", pub bold: Font = Font {} }
+
+const REGULAR: str = "JetBrainsMono-Regular.ttf"
+const BOLD: str = "JetBrainsMono-Bold.ttf"
+
+/// The fonts in the folder `dir`.
+pub fn fonts_in(dir: str) -> Fonts needs { std.sys.Fs } fails { Error } {
+    if !has_fonts(dir) { fail Error.Failed { message: "a font file is missing" } }
+    let path = std.path.join(dir, BOLD)
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { .. } => fail Error.Failed { message: "could not read the font" },
+    }
+    Fonts { regular: std.path.join(dir, REGULAR), bold: Font { path: path, bytes: move bytes } }
+}
+
+priv fn has_fonts(dir: str) -> bool needs { std.sys.Fs } {
+    for name in [REGULAR, BOLD] {
+        let there = std.sys.Fs.exists(std.path.join(dir, name)) catch { std.sys.IoError { .. } => false }
+        if !there { return false }
+    }
+    true
+}
+
+/// The fonts that go with the running program.
+pub fn fonts() -> Fonts needs { std.sys.Fs, Exe } fails { Error } {
     match std.os.target() {
-        .MacOs => macos_font()?,
-        .Windows => windows_font()?,
-        .Linux | .Wasm => linux_font()?,
+        .MacOs => macos_fonts()?,
+        .Windows => windows_fonts()?,
+        .Linux | .Wasm => linux_fonts()?,
     }
 }
 

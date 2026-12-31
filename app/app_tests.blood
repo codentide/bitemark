@@ -270,12 +270,10 @@ test "a capture is shown at the size it had on the screen, or smaller to fit" {
     assert view_scale(100, 1360, 1.0) == 0.5
 }
 
-/// Gives the state the system font. False where there is none, and the text tests do nothing.
-priv fn with_font(mut s: State) -> bool needs { std.sys.Fs } {
-    s.font = bitemark.platform.font() catch {
-        bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => return false,
-    }
-    true
+/// Gives the state the font of the texts.
+priv fn with_font(mut s: State) needs { std.sys.Fs } fails { bitemark.platform.Error } {
+    let fonts = bitemark.platform.fonts_in("assets/fonts")?
+    s.font = bitemark.platform.Font { path: fonts.bold.path.clone(), bytes: fonts.bold.bytes.clone() }
 }
 
 /// A click of the text tool on the window point `x`, `y`, and the frames that focus the field.
@@ -340,7 +338,7 @@ priv fn image_rect(mut w: ui.Scene<Msg>, s: State, key: str) -> Option<ui.Rect> 
 test "a click, a word and Enter add a text at that point" {
     provide { std.sys.Host } {
         let state = opened()
-        if !with_font(mut state) { return }
+        with_font(mut state)?
         state.tool = .Text
         state.status = .Copied
         let w = scene()
@@ -365,7 +363,7 @@ test "a click, a word and Enter add a text at that point" {
 test "Escape and Enter with only spaces add no text" {
     provide { std.sys.Host } {
         let state = opened()
-        if !with_font(mut state) { return }
+        with_font(mut state)?
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
@@ -384,7 +382,7 @@ test "Escape and Enter with only spaces add no text" {
 test "a click elsewhere and a tool change confirm the text" {
     provide { std.sys.Host } {
         let state = opened()
-        if !with_font(mut state) { return }
+        with_font(mut state)?
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
@@ -408,7 +406,7 @@ test "a click elsewhere and a tool change confirm the text" {
 test "the Undo button drops the text being written and keeps the document" {
     provide { std.sys.Host } {
         let state = opened()
-        if !with_font(mut state) { return }
+        with_font(mut state)?
         state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
         state.tool = .Text
         let w = scene()
@@ -424,7 +422,7 @@ test "the Undo button drops the text being written and keeps the document" {
 test "a text right of the capture widens the canvas while writing" {
     provide { std.sys.Host } {
         let state = opened()
-        if !with_font(mut state) { return }
+        with_font(mut state)?
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
@@ -441,7 +439,7 @@ test "a text right of the capture widens the canvas while writing" {
 test "a long text stops at the right edge of the mat, also in the field" {
     provide { std.sys.Host } {
         let state = opened()
-        if !with_font(mut state) { return }
+        with_font(mut state)?
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
@@ -466,7 +464,7 @@ test "a long text stops at the right edge of the mat, also in the field" {
 test "a click near the bottom and right edges keeps the caret inside" {
     provide { std.sys.Host } {
         let state = opened()
-        if !with_font(mut state) { return }
+        with_font(mut state)?
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
@@ -478,7 +476,7 @@ test "a click near the bottom and right edges keeps the caret inside" {
 test "a release outside the mat and a drag add nothing" {
     provide { std.sys.Host } {
         let state = opened()
-        if !with_font(mut state) { return }
+        with_font(mut state)?
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
@@ -494,10 +492,8 @@ test "a release outside the mat and a drag add nothing" {
 test "copy while writing exports the text" {
     provide { std.sys.Host, ui.desktop.Host.Memory } {
         let state = opened(40.0, 30.0)
-        if !with_font(mut state) { return }
-        let font = bitemark.platform.font() catch {
-            bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => return,
-        }
+        with_font(mut state)?
+        let font = bitemark.platform.fonts_in("assets/fonts")?.bold.bytes.clone()
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
@@ -510,7 +506,7 @@ test "copy while writing exports the text" {
         swipe(mut w, mut state, r.x + 4.0, r.y + 4.0, r.x + 4.0, r.y + 4.0)
         assert state.typing.is_none()
         assert state.doc.annotations.len() == 1
-        perform(mut state, source(), font.bytes.view_of())
+        perform(mut state, source(), font.view_of())
         assert state.status == .Copied
         let history = ui.desktop.MemoryDesktopCtrl.clipboard_png_history()
         assert history.len() == 1
@@ -529,7 +525,7 @@ test "there is no Text button without a font" {
 test "previews follow an undo and a new text" {
     provide { std.sys.Host } {
         let state = opened()
-        if !with_font(mut state) { return }
+        with_font(mut state)?
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
@@ -582,13 +578,13 @@ test "a text left of the capture keeps its place after the window shrinks" {
 test "a character the font lacks is refused with a notice" {
     provide { std.sys.Host } {
         let state = opened()
-        if !with_font(mut state) { return }
+        with_font(mut state)?
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
         write_at(mut w, mut state, 300.0, 200.0)
         write(mut w, mut state, "ok")
-        for content in ["👍", "日本", "✓"] {
+        for content in ["👍", "日本"] {
             write(mut w, mut state, content)
             assert typing_of(state) == "ok"
             assert state.status == .MissingGlyph
@@ -603,22 +599,60 @@ test "a character the font lacks is refused with a notice" {
 test "a text left past the edge by a smaller window can still be shortened" {
     provide { std.sys.Host } {
         let state = opened()
-        if !with_font(mut state) { return }
+        with_font(mut state)?
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
         write_at(mut w, mut state, 560.0, 200.0)
         write(mut w, mut state, "AAA")
         assert typing_of(state) == "AAA"
-        // The edge of the mat moves to 340, left of where even two letters end.
-        resize_window(mut state, ui.Size { w: 520.0, h: 420.0 })
+        // The edge of the mat moves to 330, left of where even two letters end.
+        resize_window(mut state, ui.Size { w: 500.0, h: 420.0 })
         ready(mut w, state)
         press(mut w, mut state, .Backspace)
         assert typing_of(state) == "AA"
-        if state.typing is .Some(typing) { assert typing.at.x + typing.w > 340 }
+        if state.typing is .Some(typing) { assert typing.at.x + typing.w > 330 }
         // It is still past the edge, so it cannot get longer.
         write(mut w, mut state, "A")
         assert typing_of(state) == "AA"
+    }
+}
+
+/// Registers `fonts` in an offscreen window, which shows nothing.
+priv fn register_offscreen(mut s: State, fonts: bitemark.platform.Fonts) needs { ui.WindowHost } {
+    let win = ui.Window.open(680.0, 420.0, "x", .Dark, ui.SurfaceMode.Headless {})
+    defer win.close()
+    assert win.is_open()
+    register(mut s, mut win, fonts)
+}
+
+priv fn has_text_button(s: State) -> bool {
+    let w = scene()
+    ready(mut w, s)
+    w.rect_of(ui.key("root").child("bar").child("text").child("hit")).is_some()
+}
+
+test "registering the fonts sets both faces and gives the text tool its font" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let fonts = bitemark.platform.fonts_in("assets/fonts")?
+        let state = opened()
+        register_offscreen(mut state, fonts)
+        assert state.faces.regular == ui.FACE_USER + 1u8
+        assert state.faces.bold == ui.FACE_USER
+        assert state.font.path == fonts.bold.path
+        assert state.font.bytes == fonts.bold.bytes
+        assert has_text_button(state)
+    }
+}
+
+test "without fonts the faces keep their defaults and there is no text tool" {
+    provide { ui.WindowHost } {
+        let state = opened()
+        register_offscreen(mut state, bitemark.platform.Fonts {})
+        assert state.faces.regular == 0u8
+        assert state.faces.bold == ui.FACE_BOLD
+        assert state.font.bytes.is_empty()
+        assert !has_text_button(state)
     }
 }
 

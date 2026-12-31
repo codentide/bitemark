@@ -1,11 +1,54 @@
 namespace bitemark.platform
 
-const FONT_PATH: str = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
+/// Where the running program is.
+pub extern service Exe {
+    fn path(@ptr mut buf: [u8], mut size: u32) -> i32 = "_NSGetExecutablePath"
+}
 
-priv fn macos_font() -> Font needs { std.sys.Fs } fails { Error } {
-    try { Font { path: FONT_PATH.clone(), bytes: std.sys.Fs.read(FONT_PATH)? } } catch {
-        std.sys.IoError { .. } => fail Error.Failed { message: "could not read the font" },
+const PATH_BYTES: u32 = 4096
+
+priv fn program_path() -> str needs { Exe } fails { Error } {
+    let buf: Vec<u8> = Vec.filled(PATH_BYTES.to_u64(), 0)
+    let size: u32 = PATH_BYTES
+    if Exe.path(mut buf, mut size) != 0 { fail Error.Failed { message: "could not find the program" } }
+    let end: u64 = 0
+    while end < buf.len() && buf[end] != 0 { end += 1 }
+    try { std.text.from_utf8_slice(buf[0..end])? } catch {
+        std.Malformed { .. } => fail Error.Failed { message: "the program path is not text" },
     }
+}
+
+/// The file that `path` leads to through symbolic links. It gives up after 8, so a loop ends.
+priv fn followed(path: str) -> str needs { std.sys.Fs } {
+    let at = path.clone()
+    for _ in 0..8 {
+        // An error means that `at` is not a link.
+        let target = std.sys.Fs.read_link(at) catch { std.sys.IoError { .. } => break }
+        at = if target.starts_with("/") {
+            move target
+        } else {
+            std.path.join(folder_of(at), target)
+        }
+    }
+    at
+}
+
+priv fn folder_of(path: str) -> str {
+    std.path.parent(path) catch { NotFound => "." }
+}
+
+/// The folder of the fonts of `program`: its `assets`, or the `Resources` of its app bundle.
+priv fn font_dir(program: str) -> str needs { std.sys.Fs } fails { Error } {
+    let home = folder_of(followed(program))
+    for place in ["assets/fonts", "../Resources/fonts"] {
+        let dir = std.path.join(home, place)
+        if has_fonts(dir) { return dir }
+    }
+    fail Error.Failed { message: "could not find the fonts" }
+}
+
+priv fn macos_fonts() -> Fonts needs { std.sys.Fs, Exe } fails { Error } {
+    fonts_in(font_dir(program_path()?)?)?
 }
 
 /// What to do once `screencapture` has finished.

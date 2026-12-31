@@ -148,9 +148,8 @@ priv fn over_white(c: u64, cover: f64) -> u64 {
 }
 
 test "accented text leaves colored pixels and is wider than one letter" {
-    if std.os.target() != .MacOs { return }
-    let file = provide { std.sys.Host } { font()? }
-    let bytes = file.bytes.view_of()
+    let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    let bytes = fonts.bold.bytes.view_of()
     let (w, h) = bitemark.core.text_size(bytes, "ñandú", 28)?
     let bitmap = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h)?
     assert bitmap.w == w.to_u64() && bitmap.h == h.to_u64()
@@ -166,9 +165,8 @@ test "accented text leaves colored pixels and is wider than one letter" {
 }
 
 test "render puts exactly the bitmap of a text at its place, cut at the edges" {
-    if std.os.target() != .MacOs { return }
-    let file = provide { std.sys.Host } { font()? }
-    let bytes = file.bytes.view_of()
+    let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    let bytes = fonts.bold.bytes.view_of()
     let (w, h) = bitemark.core.text_size(bytes, "ñandú", 28)?
     let bitmap = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h)?
     let width = w + 20
@@ -199,9 +197,8 @@ test "render puts exactly the bitmap of a text at its place, cut at the edges" {
 }
 
 test "a small size cuts the text" {
-    if std.os.target() != .MacOs { return }
-    let file = provide { std.sys.Host } { font()? }
-    let bytes = file.bytes.view_of()
+    let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    let bytes = fonts.bold.bytes.view_of()
     let (w, h) = bitemark.core.text_size(bytes, "ñandú", 28)?
     let full = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h)?
     let cut = bitemark.core.text_bitmap(bytes, "ñandú", 28, w / 2, h / 2)?
@@ -217,9 +214,8 @@ test "a small size cuts the text" {
 }
 
 test "a tab or a line break takes the place of a space" {
-    if std.os.target() != .MacOs { return }
-    let file = provide { std.sys.Host } { font()? }
-    let bytes = file.bytes.view_of()
+    let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    let bytes = fonts.bold.bytes.view_of()
     let (w, h) = bitemark.core.text_size(bytes, "a b", 28)?
     let spaced = bitemark.core.text_bitmap(bytes, "a b", 28, w, h)?
     for content in ["a\tb", "a\nb"] {
@@ -230,9 +226,8 @@ test "a tab or a line break takes the place of a space" {
 }
 
 test "a letter that reaches left of the pen is not cut" {
-    if std.os.target() != .MacOs { return }
-    let file = provide { std.sys.Host } { font()? }
-    let bytes = file.bytes.view_of()
+    let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    let bytes = fonts.bold.bytes.view_of()
     let (w, h) = bitemark.core.text_size(bytes, "j", 28)?
     let bitmap = bitemark.core.text_bitmap(bytes, "j", 28, w, h)?
     assert painted(bitmap) > 0
@@ -277,14 +272,13 @@ priv fn written(bytes: [u8], content: str) -> bitemark.core.Bitmap fails { bitem
 }
 
 test "the letters of a text have their shape, size and place" {
-    if std.os.target() != .MacOs { return }
-    let file = provide { std.sys.Host } { font()? }
-    let bytes = file.bytes.view_of()
+    let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    let bytes = fonts.bold.bytes.view_of()
 
-    // 89 by 33 with the current font; the range leaves room for an update of it.
+    // 89 by 38 with the current font; the range leaves room for an update of it.
     let (w, h) = bitemark.core.text_size(bytes, "ñandú", 28)?
     assert w >= 85 && w <= 93
-    assert h >= 31 && h <= 35
+    assert h >= 36 && h <= 40
 
     let accented = written(bytes, "ñandú")?
     let plain = written(bytes, "nandu")?
@@ -304,20 +298,123 @@ test "the letters of a text have their shape, size and place" {
     assert ink_span(wide) * 3 > (wide.w - 5) * 2
 }
 
-test "a missing font file is a failure" {
-    if std.os.target() != .MacOs { return }
+test "fonts_in reads both fonts" {
+    let found = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    assert found.regular == "assets/fonts/JetBrainsMono-Regular.ttf"
+    assert found.bold.path == "assets/fonts/JetBrainsMono-Bold.ttf"
+    assert !found.bold.bytes.is_empty()
+}
+
+test "the bytes are the ones of the bold file, and each path names its own" {
     provide { std.sys.MemFs } {
-        let found = try font()
+        std.sys.Fs.make_dir_all("/f")?
+        std.sys.Fs.write("/f/JetBrainsMono-Regular.ttf", [1u8])?
+        std.sys.Fs.write("/f/JetBrainsMono-Bold.ttf", [2u8])?
+        let found = fonts_in("/f")?
+        assert found.bold.bytes == [2u8]
+        assert found.bold.path == "/f/JetBrainsMono-Bold.ttf"
+        assert found.regular == "/f/JetBrainsMono-Regular.ttf"
+    }
+}
+
+test "a missing font file is a failure" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/no-regular")?
+        std.sys.Fs.write("/no-regular/JetBrainsMono-Bold.ttf", [1u8])?
+        let no_regular = try fonts_in("/no-regular")
+        assert no_regular is .Err(.Failed { .. })
+
+        std.sys.Fs.make_dir_all("/no-bold")?
+        std.sys.Fs.write("/no-bold/JetBrainsMono-Regular.ttf", [1u8])?
+        let no_bold = try fonts_in("/no-bold")
+        assert no_bold is .Err(.Failed { .. })
+    }
+}
+
+/// Writes both fonts into `dir`.
+priv fn put_fonts(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write(std.path.join(dir, REGULAR), [1u8])?
+    std.sys.Fs.write(std.path.join(dir, BOLD), [2u8])?
+}
+
+test "the fonts beside the program win over the ones of the bundle" {
+    provide { std.sys.MemFs } {
+        put_fonts("/x/Contents/MacOS/assets/fonts")?
+        put_fonts("/x/Contents/Resources/fonts")?
+        assert font_dir("/x/Contents/MacOS/bitemark")? == "/x/Contents/MacOS/assets/fonts"
+    }
+}
+
+test "the fonts are found in the resources of the bundle" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/x/Contents/MacOS")?
+        put_fonts("/x/Contents/Resources/fonts")?
+        assert font_dir("/x/Contents/MacOS/bitemark")? == "/x/Contents/MacOS/../Resources/fonts"
+    }
+}
+
+test "a program without fonts near it is a failure" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/x/bin")?
+        let found = try font_dir("/x/bin/bitemark")
         assert found is .Err(.Failed { .. })
     }
 }
 
+test "an absolute link to the program is followed" {
+    provide { std.sys.MemFs } {
+        put_fonts("/app/assets/fonts")?
+        std.sys.Fs.make_dir_all("/bin")?
+        std.sys.Fs.symlink("/app/bitemark", "/bin/bitemark")?
+        assert font_dir("/bin/bitemark")? == "/app/assets/fonts"
+    }
+}
+
+test "a relative link starts from the folder of the link" {
+    provide { std.sys.MemFs } {
+        put_fonts("/opt/app/assets/fonts")?
+        std.sys.Fs.make_dir_all("/opt/bin")?
+        std.sys.Fs.symlink("../app/bitemark", "/opt/bin/bitemark")?
+        assert font_dir("/opt/bin/bitemark")? == "/opt/bin/../app/assets/fonts"
+    }
+}
+
+test "a link to a link is followed to the program" {
+    provide { std.sys.MemFs } {
+        put_fonts("/app/assets/fonts")?
+        std.sys.Fs.make_dir_all("/opt")?
+        std.sys.Fs.make_dir_all("/bin")?
+        std.sys.Fs.symlink("/app/bitemark", "/opt/bitemark")?
+        std.sys.Fs.symlink("/opt/bitemark", "/bin/bitemark")?
+        assert font_dir("/bin/bitemark")? == "/app/assets/fonts"
+    }
+}
+
+test "a loop of links ends" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/a")?
+        std.sys.Fs.symlink("/a/y", "/a/x")?
+        std.sys.Fs.symlink("/a/x", "/a/y")?
+        let found = try font_dir("/a/x")
+        assert found is .Err(.Failed { .. })
+    }
+}
+
+test "there are no ligatures" {
+    let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    let bytes = fonts.bold.bytes.view_of()
+    let (arrow, _) = bitemark.core.text_size(bytes, "->", 28)?
+    let (letters, _) = bitemark.core.text_size(bytes, "ab", 28)?
+    assert arrow == letters
+}
+
 test "the font tells which characters it lacks" {
-    let file = provide { std.sys.Host } { font()? }
-    let bytes = file.bytes.view_of()
+    let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    let bytes = fonts.bold.bytes.view_of()
     assert bitemark.core.has_glyphs(bytes, "")?
-    assert bitemark.core.has_glyphs(bytes, "ñandú 100%\n\t\r")?
-    for content in ["👍", "日本", "ok ✓"] {
+    assert bitemark.core.has_glyphs(bytes, "ñandú 100% ✓\n\t\r")?
+    for content in ["👍", "日本", "ok 👍"] {
         assert !bitemark.core.has_glyphs(bytes, content)?
     }
     assert (try bitemark.core.has_glyphs([], "a")).is_err()

@@ -31,6 +31,9 @@ pub struct Preview { pub text: str, pub px: i64, pub id: ui.ImageId }
 /// whose images are not uploaded yet, after releasing the images in `release`.
 pub struct Stale { pub keep: u64, pub release: Vec<ui.ImageId>, pub fresh: Vec<Preview> }
 
+/// The window face of each weight of the fonts. The defaults are faces the window already has.
+@derive(Copy) pub struct Faces { pub regular: u8 = 0u8, pub bold: u8 = ui.FACE_BOLD }
+
 /// UI state. Annotations are in image pixel coordinates, so export needs no conversion.
 /// `w` and `h` are the size of the capture in points, and `win` the size of the window.
 pub struct State {
@@ -49,6 +52,7 @@ pub struct State {
     pub status: Status = .None,
     /// Without bytes there is no text tool.
     pub font: bitemark.platform.Font = bitemark.platform.Font {},
+    pub faces: Faces = Faces {},
     pub typing: Option<Typing> = .None,
     pub previews: Vec<Preview> = [],
 }
