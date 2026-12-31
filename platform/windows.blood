@@ -1,0 +1,7 @@
+namespace bloody_cap.platform
+
+priv fn windows_capture_area() -> Capture fails { Error } { fail Error.Unsupported }
+
+priv fn windows_copy_png(_png: [u8]) fails { Error } { fail Error.Unsupported }
+
+priv fn windows_locale() -> str { "en" }

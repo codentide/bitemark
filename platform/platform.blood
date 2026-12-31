@@ -1,0 +1,33 @@
+namespace bloody_cap.platform
+
+/// Result of an interactive area capture.
+pub enum Capture { Taken { png: Vec<u8> }, Cancelled }
+
+@derive(Eq) pub enum Error { Unsupported, Failed { message: str } }
+
+/// Lets the user select an area of the screen and returns it as PNG bytes.
+pub fn capture_area() -> Capture needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error } {
+    match std.os.target() {
+        .MacOs => macos_capture_area()?,
+        .Windows => windows_capture_area()?,
+        .Linux | .Wasm => linux_capture_area()?,
+    }
+}
+
+/// Puts a PNG image on the clipboard.
+pub fn copy_png(png: [u8]) needs { ui.desktop.Host } fails { Error } {
+    match std.os.target() {
+        .MacOs => macos_copy_png(png)?,
+        .Windows => windows_copy_png(png)?,
+        .Linux | .Wasm => linux_copy_png(png)?,
+    }
+}
+
+/// The preferred language tag of the user, such as `es-CO`.
+pub fn locale() -> str needs { std.sys.Process } {
+    match std.os.target() {
+        .MacOs => macos_locale(),
+        .Windows => windows_locale(),
+        .Linux | .Wasm => linux_locale(),
+    }
+}
