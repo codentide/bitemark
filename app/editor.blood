@@ -20,6 +20,16 @@ namespace bloody_cap.app
     pub status: Status = .None,
 }
 
+/// How far the pointer must move, in window points, before a press counts as a drag.
+/// Below it the direction is mostly hand jitter, and the arrow head would spin.
+const MIN_DRAG: f32 = 8.0
+
+priv fn is_drag(s: State, line: bloody_cap.core.Line) -> bool {
+    let dx = (line.to.x - line.from.x).to_f32() * s.scale
+    let dy = (line.to.y - line.from.y).to_f32() * s.scale
+    dx * dx + dy * dy >= MIN_DRAG * MIN_DRAG
+}
+
 /// Stroke width in image pixels.
 priv fn arrow_width(s: State) -> i64 { (5.0 / s.scale).to_i64() }
 
@@ -68,8 +78,15 @@ priv fn stroke(mut c: ui.canvas.Ctx, line: bloody_cap.core.Line, scale: f32, sty
 pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     match move msg {
         Msg.Drag(line) => {
-            s.line = line
-            s.status = .None
+            if is_drag(s, line) {
+                s.line = line
+                s.status = .None
+            } else if s.line.from == line.from {
+                // The same drag came back to its start: that takes the arrow back.
+                s.line = bloody_cap.core.Line {}
+                s.status = .None
+            }
+            // Any other short press is a click, and leaves the current arrow alone.
         }
         Msg.Copy => s.request = .Copy,
         Msg.Save => s.request = .Save,
