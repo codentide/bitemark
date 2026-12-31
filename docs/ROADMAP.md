@@ -1,4 +1,4 @@
-# Bloody Cap: plan
+# Bloody Cap: roadmap
 
 App de capturas open source escrita en Blood. Primero macOS; después Windows y Linux.
 
@@ -13,7 +13,7 @@ bloody-cap/
     macos.blood     lo que se implementa ahora
     windows.blood   responde "no soportado"
     linux.blood     responde "no soportado"
-  docs/PLAN.md
+  docs/ROADMAP.md
 ```
 
 ## Reglas de arquitectura
@@ -34,6 +34,53 @@ bloody-cap/
 | M3. MVP | Atajo global y `.app`: se usa sin terminal |
 
 Cada hito exige `blood check`, `blood lint` y `blood test` en verde.
+
+## Arquitectura
+
+```text
+evento -> Msg -> on() cambia State -> draw() pinta
+
+app/  ->  core/
+  \->  platform/
+```
+
+- `app/` usa `core/` y `platform/`. `core/` no usa ninguno de los dos.
+- El documento de `core/` es: imagen original + lista de anotaciones en coordenadas de la imagen.
+- `platform/` expone capturar un área (con resultado "cancelado") y copiar un PNG al clipboard.
+- Los nombres y firmas exactos se cierran en `/blueprint` y quedan en los specs.
+
+## M0. Base
+
+Queda: el código de la prueba de viabilidad repartido en `core/`, `app/` y `platform/`, y un botón `Copiar`.
+
+Se verifica:
+
+1. `blood check`, `blood lint`, `blood test` y `blood build` pasan.
+2. `core/` y `app/` no mencionan ningún sistema. `platform/` tiene `macos` y los stubs de `windows` y `linux`.
+3. Después de `Copiar`, `osascript -e 'clipboard info'` muestra un PNG, y al pegarlo se ve la flecha.
+4. `Guardar PNG` sigue funcionando. Cancelar la captura con Escape no abre un `capture.png` viejo.
+5. El atajo global sin ícono en la barra de menú queda anotado como `funciona` o `no funciona`. Si no funciona, se sigue.
+
+Fuera: texto, cuadros, undo, pixelado y `.app`.
+
+## M1. Editor
+
+Queda: se elige entre flecha, cuadro y texto, se ponen varias anotaciones y se deshace la última.
+
+Se verifica:
+
+1. Los checks de M0 siguen en verde.
+2. Dos o más anotaciones conviven en pantalla y en el PNG exportado.
+3. Undo quita solo la última, y sin anotaciones no hace nada.
+4. El texto exportado coincide en posición y tamaño con el de pantalla.
+5. Hay tests de `core/` para cada tipo de anotación y para undo.
+
+Fuera: mover o editar una anotación ya puesta, elegir color o grosor, recorte y pixelado.
+
+Por decidir en `/blueprint`:
+
+- Cómo se escribe el texto (sobre la imagen o en un campo aparte).
+- Cómo se pinta texto en el PNG exportado. No está verificado que Blood lo permita: es el mayor riesgo de M1.
 
 ## Después del MVP
 

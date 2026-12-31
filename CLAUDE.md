@@ -3,7 +3,7 @@
 # Bloody Cap
 
 Open source screenshot app written in Blood. macOS first, then Windows and Linux.
-The plan, milestones and architecture rules are in `docs/PLAN.md`. Read it before planning.
+The plan, milestones and architecture rules are in `docs/ROADMAP.md`. Read it before planning.
 
 ## Blood
 
