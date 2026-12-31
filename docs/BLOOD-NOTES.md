@@ -46,6 +46,9 @@ are added when the milestone is verified.
   `set_idle_wait_ms`.
 - `Scene.input_with` expects a callback that returns `Cmds`; `runner.next` expects one that takes `mut Cmds`.
   See `on_step` in `app/app_tests.blood`.
+- The pixel density of the screen can only be read with a window open: `win.window_display()` inside
+  `runner.with_window(...)`. `WindowHost.display_at_pointer(0, ...)` answers nothing.
+- `WindowSpec.standard` sets only the initial size. To resize an open window use `win.set_logical_size`.
 - Mouse input can be tested without a window: `ui.Window.headless` plus `Scene.input_with`.
 
 **Not proven on a real system yet**
