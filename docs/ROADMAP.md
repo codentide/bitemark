@@ -28,7 +28,7 @@ bloody-cap/
 
 | Hito | Se termina cuando |
 |---|---|
-| M0. Base | Carpetas armadas y una captura con flecha se copia al clipboard. Atajo global sin ícono en la barra de menú: probado |
+| M0. Base | Carpetas armadas y una captura con flecha se copia al clipboard. Programa de prueba del atajo global |
 | M1. Editor | Cuadro, texto y undo |
 | M2. Acabado | Recorte, pixelado y fondo con degradado, esquinas redondeadas y sombra |
 | M3. MVP | Atajo global y `.app`: se usa sin terminal |
@@ -57,9 +57,14 @@ Se verifica:
 
 1. `blood check`, `blood lint`, `blood test` y `blood build` pasan.
 2. `core/` y `app/` no mencionan ningún sistema. `platform/` tiene `macos` y los stubs de `windows` y `linux`.
-3. Después de `Copiar`, `osascript -e 'clipboard info'` muestra un PNG, y al pegarlo se ve la flecha.
-4. `Guardar PNG` sigue funcionando. Cancelar la captura con Escape no abre un `capture.png` viejo.
-5. El atajo global sin ícono en la barra de menú queda anotado como `funciona` o `no funciona`. Si no funciona, se sigue.
+3. Copiar deja un PNG en el clipboard (`osascript -e 'clipboard info'`), con las medidas de la captura.
+4. `Guardar PNG` sigue funcionando. Un `capture.png` viejo no se abre si la captura se cancela.
+5. Existe un programa mínimo que registra el atajo global e imprime cuando se aprieta.
+
+Lo prueba Marco al final (un agente no puede):
+
+- Capturar un área real, arrastrar la flecha, `Copiar` y pegar en otra app.
+- Apretar el atajo con otra app al frente. Se anota `funciona` o `no funciona`; no frena M1.
 
 Fuera: texto, cuadros, undo, pixelado y `.app`.
 
@@ -80,7 +85,44 @@ Fuera: mover o editar una anotación ya puesta, elegir color o grosor, recorte y
 Por decidir en `/blueprint`:
 
 - Cómo se escribe el texto (sobre la imagen o en un campo aparte).
-- Cómo se pinta texto en el PNG exportado. No está verificado que Blood lo permita: es el mayor riesgo de M1.
+- Cómo se pinta texto en el PNG exportado: es el mayor riesgo de M1. Blood trae lectura de fuentes
+  (`text.font`) y lectura de píxeles de la ventana (`read_pixels`); ninguna está probada acá.
+  Si no sale, el texto pasa a otro hito y M1 se cierra con flecha, cuadro y undo.
+
+## M2. Acabado
+
+Queda: recortar la captura, pixelar una zona y ponerle un fondo para publicarla.
+
+Se verifica:
+
+1. Los checks de M1 siguen en verde.
+2. El PNG recortado mide exactamente lo elegido, y las anotaciones quedan en su lugar.
+3. En la zona pixelada, el PNG exportado no conserva los píxeles originales.
+4. El fondo agrega degradado, esquinas redondeadas y sombra, y se puede apagar.
+5. Undo también deshace recorte y pixelado.
+
+Fuera: elegir colores del fondo, OCR y scrolling capture.
+
+Por decidir: cuántos fondos trae y cuál va por defecto.
+
+## M3. MVP
+
+Queda: `Bloody Cap.app`, que vive en segundo plano y captura con un atajo global, sin terminal.
+
+Se verifica:
+
+1. Los checks de M2 siguen en verde.
+2. Un comando arma la `.app` y `open` la abre.
+3. La `.app` captura varias veces seguidas sin reiniciarse.
+4. Sin permiso de grabación de pantalla, la app lo explica en vez de fallar en silencio.
+5. La tabla contra Shottr está completa, con el método anotado.
+
+Lo prueba Marco: usarla un día entero con el atajo.
+
+Fuera: actualizaciones automáticas e ícono en la barra de menú.
+
+Por decidir: la combinación del atajo, y si se firma con cuenta de Apple Developer (paga). Sin firma,
+macOS avisa al abrir una app descargada.
 
 ## Después del MVP
 
