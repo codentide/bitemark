@@ -1,4 +1,4 @@
-namespace bloody_cap.core
+namespace bitemark.core
 
 /// A point in image pixel coordinates. Negative ones are left of or above the capture.
 @derive(Copy, Eq) pub struct Point { pub x: i64 = 0, pub y: i64 = 0 }

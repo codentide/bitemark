@@ -1,7 +1,7 @@
 Package {
-    name: "bloody-cap"
+    name: "bitemark"
     version: "0.1.0"
-    entry: "bloody_cap.main"
+    entry: "bitemark.main"
     toolchain: "0.0.28"
     deps: [
         Dep { name: "image", source: .Blood }

@@ -1,4 +1,4 @@
-namespace bloody_cap.spikes.hotkey
+namespace bitemark.spikes.hotkey
 
 @derive(Copy, Eq) pub enum Msg { Pressed }
 @derive(Copy) pub struct State { n: u64 = 0 }

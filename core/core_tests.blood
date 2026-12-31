@@ -1,4 +1,4 @@
-namespace bloody_cap.core
+namespace bitemark.core
 
 priv fn solid(w: u32, h: u32, value: u8) -> image.Image {
     image.Image { w: w, h: h, pixels: Vec.filled((w * h * 4).to_u64(), value) }

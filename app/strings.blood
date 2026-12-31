@@ -1,4 +1,4 @@
-namespace bloody_cap.app
+namespace bitemark.app
 
 @derive(Copy, Eq) pub enum Lang { En, Es }
 

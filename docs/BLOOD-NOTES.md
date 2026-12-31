@@ -1,6 +1,6 @@
 # Blood notes
 
-What we learned by building Bloody Cap. The official skill rules; this file only adds what it
+What we learned by building Bitemark. The official skill rules; this file only adds what it
 did not make obvious. Each entry was seen in this repo, with the Blood version it was seen on.
 When the toolchain changes, check an entry again before trusting it.
 
@@ -16,8 +16,8 @@ are added when the milestone is verified.
 - `std.sys.Fs.exists` can fail: it needs `?` or a `catch`.
 - The error of a catch-all `catch { e => ... }` arm cannot be printed.
 - `dbg` is removed from release builds. Use `blood build --dev` to see it.
-- There are no imports and no short namespace paths: from `bloody_cap.app`, `core.Line` fails with
-  `unbound_name`. Write `bloody_cap.core.Line`.
+- There are no imports and no short namespace paths: from `bitemark.app`, `core.Line` fails with
+  `unbound_name`. Write `bitemark.core.Line`.
 - A `try` block that raises two error types needs every one of them handled, or it fails with
   `non_exhaustive_match`. Use one small `try` per foreign call and keep the domain failures outside it.
 - `std.sys.Process.run` fails with `Nonzero` on any exit code but 0. To read the code, use

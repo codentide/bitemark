@@ -1,4 +1,4 @@
-namespace bloody_cap.platform
+namespace bitemark.platform
 
 const FONT_PATH: str = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
 
@@ -25,7 +25,7 @@ priv fn verdict(status: std.sys.Exit, has_file: bool, stderr: str) -> Verdict {
 priv fn capture_path(tmpdir: Option<str>, stamp: u64) -> str {
     let set = tmpdir ?? "/tmp"
     let dir = if set.starts_with("/") { set.clone() } else { "/tmp" }
-    std.path.join(dir, "bloody-cap-$stamp.png")
+    std.path.join(dir, "bitemark-$stamp.png")
 }
 
 /// Reads the capture and removes the file. No file means the user cancelled.

@@ -1,4 +1,4 @@
-namespace bloody_cap.app
+namespace bitemark.app
 
 @derive(Copy, Eq) pub enum Tool { Arrow, Frame, Text }
 
@@ -9,7 +9,7 @@ namespace bloody_cap.app
     Typed(str),
     Confirm,
     Cancel,
-    Drag { kind: ui.DragKind, from: bloody_cap.core.Point, to: bloody_cap.core.Point },
+    Drag { kind: ui.DragKind, from: bitemark.core.Point, to: bitemark.core.Point },
     Pick(Tool),
     Undo,
     Copy,
@@ -22,7 +22,7 @@ namespace bloody_cap.app
 @derive(Copy, Eq) pub enum Status { None, Copied, Saved, CopyFailed, SaveFailed, MissingGlyph }
 
 /// The text being written: `at`, `w` and `h` as in `Annotation.Text`.
-pub struct Typing { pub at: bloody_cap.core.Point, pub text: str, pub w: i64, pub h: i64 }
+pub struct Typing { pub at: bitemark.core.Point, pub text: str, pub w: i64, pub h: i64 }
 
 /// The image that shows the text of one annotation. Empty for one that is not a text.
 pub struct Preview { pub text: str, pub px: i64, pub id: ui.ImageId }
@@ -34,9 +34,9 @@ pub struct Stale { pub keep: u64, pub release: Vec<ui.ImageId>, pub fresh: Vec<P
 /// UI state. Annotations are in image pixel coordinates, so export needs no conversion.
 /// `w` and `h` are the size of the capture in points, and `win` the size of the window.
 pub struct State {
-    pub doc: bloody_cap.core.Document = bloody_cap.core.Document {},
+    pub doc: bitemark.core.Document = bitemark.core.Document {},
     /// The annotation being dragged, not yet part of the document.
-    pub draft: Option<bloody_cap.core.Annotation> = .None,
+    pub draft: Option<bitemark.core.Annotation> = .None,
     pub tool: Tool = .Arrow,
     pub image: ui.ImageId = ui.ImageId { raw: 0 },
     pub checks: ui.ImageId = ui.ImageId { raw: 0 },
@@ -48,7 +48,7 @@ pub struct State {
     pub request: Request = .None,
     pub status: Status = .None,
     /// Without bytes there is no text tool.
-    pub font: bloody_cap.platform.Font = bloody_cap.platform.Font {},
+    pub font: bitemark.platform.Font = bitemark.platform.Font {},
     pub typing: Option<Typing> = .None,
     pub previews: Vec<Preview> = [],
 }
@@ -70,20 +70,20 @@ const FIELD_H: f32 = 34.0
 /// Opacity of a dimmed icon. The window mixes in linear light, so it looks brighter than the number.
 const DIMMED: f32 = 0.17
 
-priv fn is_drag(s: State, line: bloody_cap.core.Line) -> bool {
+priv fn is_drag(s: State, line: bitemark.core.Line) -> bool {
     let dx = (line.to.x - line.from.x).to_f32() * s.scale
     let dy = (line.to.y - line.from.y).to_f32() * s.scale
     dx * dx + dy * dy >= MIN_DRAG * MIN_DRAG
 }
 
 /// The annotation that a drag along `line` makes with the current tool.
-priv fn shape(s: State, line: bloody_cap.core.Line) -> Option<bloody_cap.core.Annotation> {
+priv fn shape(s: State, line: bitemark.core.Line) -> Option<bitemark.core.Annotation> {
     let points: f32 = if s.tool == .Arrow { 7.0 } else { 4.0 }
     let rounded = (points / s.scale).round().to_i64()
     let width = if rounded > 1 { rounded } else { 1 }
     match s.tool {
-        .Arrow => .Some(bloody_cap.core.Annotation.Arrow { line: line, width: width }),
-        .Frame => .Some(bloody_cap.core.Annotation.Frame { line: line, width: width }),
+        .Arrow => .Some(bitemark.core.Annotation.Arrow { line: line, width: width }),
+        .Frame => .Some(bitemark.core.Annotation.Frame { line: line, width: width }),
         .Text => .None,
     }
 }
@@ -109,15 +109,15 @@ pub fn resize_window(mut s: State, win: ui.Size) {
     let ey = (origin.y / s.scale).floor().to_i64()
     let wide = (s.w / s.scale).round().to_i64()
     let high = (s.h / s.scale).round().to_i64()
-    s.doc.room = joined(s.doc.room, bloody_cap.core.Rect { x: -ex, y: -ey, w: wide + 2 * ex, h: high + 2 * ey })
+    s.doc.room = joined(s.doc.room, bitemark.core.Rect { x: -ex, y: -ey, w: wide + 2 * ex, h: high + 2 * ey })
     s.doc.pad = (12.0 / s.scale).round().to_i64()
 }
 
-priv fn joined(old: bloody_cap.core.Rect, new: bloody_cap.core.Rect) -> bloody_cap.core.Rect {
+priv fn joined(old: bitemark.core.Rect, new: bitemark.core.Rect) -> bitemark.core.Rect {
     if old.w <= 0 || old.h <= 0 { return new }
     let x = std.num.min(old.x, new.x)
     let y = std.num.min(old.y, new.y)
-    bloody_cap.core.Rect { x: x, y: y, w: std.num.max(old.x + old.w, new.x + new.w) - x, h: std.num.max(old.y + old.h, new.y + new.h) - y }
+    bitemark.core.Rect { x: x, y: y, w: std.num.max(old.x + old.w, new.x + new.w) - x, h: std.num.max(old.y + old.h, new.y + new.h) - y }
 }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
@@ -242,7 +242,7 @@ priv fn word(mut v: ui.View<Msg>, key: str, x: f32, y: f32, size: ui.Size, image
 
 /// The text field, placed so that the text does not move when it is confirmed.
 priv fn field(s: State, mut v: ui.View<Msg>, typing: Typing, origin: ui.canvas.Pt, size: ui.Size) {
-    let margin = bloody_cap.core.text_margin(text_px(s))
+    let margin = bitemark.core.text_margin(text_px(s))
     let left = std.num.max(origin.x + (typing.at.x + margin).to_f32() * s.scale, 0.0)
     let top = std.num.max(origin.y + typing.at.y.to_f32() * s.scale - 2.0, 0.0)
     let red = ui.Color.srgb(255, 45, 85, 1.0)
@@ -270,10 +270,10 @@ priv fn field(s: State, mut v: ui.View<Msg>, typing: Typing, origin: ui.canvas.P
 priv fn text_px(s: State) -> i64 { (TEXT_PT / s.scale).round().to_i64() }
 
 /// A point of the mat, kept inside it, in image pixels.
-priv fn to_image(x: f32, y: f32, size: ui.Size, origin: ui.canvas.Pt, scale: f32) -> bloody_cap.core.Point {
+priv fn to_image(x: f32, y: f32, size: ui.Size, origin: ui.canvas.Pt, scale: f32) -> bitemark.core.Point {
     let inside_x = std.num.clamp(x, 0.0, size.w)
     let inside_y = std.num.clamp(y, 0.0, size.h)
-    bloody_cap.core.Point { x: ((inside_x - origin.x) / scale).floor().to_i64(), y: ((inside_y - origin.y) / scale).floor().to_i64() }
+    bitemark.core.Point { x: ((inside_x - origin.x) / scale).floor().to_i64(), y: ((inside_y - origin.y) / scale).floor().to_i64() }
 }
 
 priv fn checks(s: State, mut v: ui.View<Msg>, size: ui.Size) {
@@ -304,32 +304,32 @@ priv fn check_pixels() -> Vec<u8> {
 }
 
 /// A copy of an annotation, which is not `Copy` because of its text.
-priv fn copy_of(a: bloody_cap.core.Annotation) -> bloody_cap.core.Annotation {
+priv fn copy_of(a: bitemark.core.Annotation) -> bitemark.core.Annotation {
     match a {
-        .Arrow { line, width } => bloody_cap.core.Annotation.Arrow { line: line, width: width },
-        .Frame { line, width } => bloody_cap.core.Annotation.Frame { line: line, width: width },
-        .Text { at, text, px, w, h } => bloody_cap.core.Annotation.Text { at: at, text: text.clone(), px: px, w: w, h: h },
+        .Arrow { line, width } => bitemark.core.Annotation.Arrow { line: line, width: width },
+        .Frame { line, width } => bitemark.core.Annotation.Frame { line: line, width: width },
+        .Text { at, text, px, w, h } => bitemark.core.Annotation.Text { at: at, text: text.clone(), px: px, w: w, h: h },
     }
 }
 
 /// The annotation that confirming `typing` would add.
-priv fn written(s: State, typing: Typing) -> bloody_cap.core.Annotation {
-    bloody_cap.core.Annotation.Text { at: typing.at, text: typing.text.clone(), px: text_px(s), w: typing.w, h: typing.h }
+priv fn written(s: State, typing: Typing) -> bitemark.core.Annotation {
+    bitemark.core.Annotation.Text { at: typing.at, text: typing.text.clone(), px: text_px(s), w: typing.w, h: typing.h }
 }
 
 /// The canvas with the draft and the text being written in it, in image pixels.
-priv fn live_canvas(s: State) -> bloody_cap.core.Rect {
+priv fn live_canvas(s: State) -> bitemark.core.Rect {
     let wide = (s.w / s.scale).round().to_u64().to_u32()
     let high = (s.h / s.scale).round().to_u64().to_u32()
-    let done = bloody_cap.core.canvas_of(wide, high, s.doc)
-    let only = bloody_cap.core.Document { room: s.doc.room, pad: s.doc.pad }
+    let done = bitemark.core.canvas_of(wide, high, s.doc)
+    let only = bitemark.core.Document { room: s.doc.room, pad: s.doc.pad }
     if s.draft is .Some(draft) { only.add(copy_of(draft)) }
     if s.typing is .Some(typing) {
         if !typing.text.trim().is_empty() { only.add(written(s, typing)) }
     }
     if only.annotations.is_empty() { return done }
     // Each side grows on its own, so both canvases together are the canvas of all of it.
-    joined(done, bloody_cap.core.canvas_of(wide, high, only))
+    joined(done, bitemark.core.canvas_of(wide, high, only))
 }
 
 /// The backdrop of what the export will have around the capture, if anything.
@@ -346,11 +346,11 @@ priv fn canvas(s: State, mut v: ui.View<Msg>, origin: ui.canvas.Pt, size: ui.Siz
     }
 }
 
-priv fn paint(mut c: ui.canvas.Ctx, a: bloody_cap.core.Annotation, origin: ui.canvas.Pt, scale: f32) {
+priv fn paint(mut c: ui.canvas.Ctx, a: bitemark.core.Annotation, origin: ui.canvas.Pt, scale: f32) {
     match a {
-        .Arrow { line, width } => arrow(mut c, bloody_cap.core.arrow_outline(line, width), origin, scale),
+        .Arrow { line, width } => arrow(mut c, bitemark.core.arrow_outline(line, width), origin, scale),
         .Frame { line, width } => {
-            for side in bloody_cap.core.frame_sides(line, width) {
+            for side in bitemark.core.frame_sides(line, width) {
                 fill(mut c, side, origin, scale)
             }
         }
@@ -358,7 +358,7 @@ priv fn paint(mut c: ui.canvas.Ctx, a: bloody_cap.core.Annotation, origin: ui.ca
     }
 }
 
-priv fn fill(mut c: ui.canvas.Ctx, r: bloody_cap.core.Rect, origin: ui.canvas.Pt, scale: f32) {
+priv fn fill(mut c: ui.canvas.Ctx, r: bitemark.core.Rect, origin: ui.canvas.Pt, scale: f32) {
     let left = origin.x + r.x.to_f32() * scale
     let top = origin.y + r.y.to_f32() * scale
     let right = origin.x + (r.x + r.w).to_f32() * scale
@@ -373,7 +373,7 @@ priv fn fill(mut c: ui.canvas.Ctx, r: bloody_cap.core.Rect, origin: ui.canvas.Pt
 
 /// Fills an arrow outline with five triangles. Each one smooths only its edges on the outline,
 /// so no seam shows where two of them meet.
-priv fn arrow(mut c: ui.canvas.Ctx, outline: [bloody_cap.core.Vertex; 7], origin: ui.canvas.Pt, scale: f32) {
+priv fn arrow(mut c: ui.canvas.Ctx, outline: [bitemark.core.Vertex; 7], origin: ui.canvas.Pt, scale: f32) {
     let t1 = point(outline[0], origin, scale)
     let n1 = point(outline[1], origin, scale)
     let b1 = point(outline[2], origin, scale)
@@ -388,7 +388,7 @@ priv fn arrow(mut c: ui.canvas.Ctx, outline: [bloody_cap.core.Vertex; 7], origin
     tri(mut c, n2, tip, b2, ui.engine.TRI_SHARP_AB)
 }
 
-priv fn point(v: bloody_cap.core.Vertex, origin: ui.canvas.Pt, scale: f32) -> ui.canvas.Pt {
+priv fn point(v: bitemark.core.Vertex, origin: ui.canvas.Pt, scale: f32) -> ui.canvas.Pt {
     ui.canvas.Pt.new(origin.x + v.x.to_f32() * scale, origin.y + v.y.to_f32() * scale)
 }
 
@@ -403,7 +403,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         Msg.Typed(content) => typed(mut s, move content),
         Msg.Confirm => confirm(mut s),
         Msg.Cancel => s.typing = .None,
-        Msg.Drag { kind, from, to } => drag(mut s, kind, bloody_cap.core.Line { from: from, to: to }),
+        Msg.Drag { kind, from, to } => drag(mut s, kind, bitemark.core.Line { from: from, to: to }),
         Msg.Pick(tool) => {
             confirm(mut s)
             s.tool = tool
@@ -430,15 +430,15 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 priv fn place(mut s: State, x: f32, y: f32, mut cmds: ui.Cmds<Msg>) {
     confirm(mut s)
     let px = text_px(s)
-    let margin = bloody_cap.core.text_margin(px)
+    let margin = bitemark.core.text_margin(px)
     let size = mat_size(s)
     let left = std.num.clamp(x, margin.to_f32() * s.scale, size.w - 40.0)
     let top = std.num.clamp(y - 15.0, 2.0, size.h - FIELD_H)
     let caret = to_image(left, top, size, mat_origin(s), s.scale)
-    let (w, h) = bloody_cap.core.text_size(s.font.bytes.view_of(), "", px) catch {
-        bloody_cap.core.TextError { .. } => return,
+    let (w, h) = bitemark.core.text_size(s.font.bytes.view_of(), "", px) catch {
+        bitemark.core.TextError { .. } => return,
     }
-    let at = bloody_cap.core.Point { x: caret.x - margin, y: caret.y }
+    let at = bitemark.core.Point { x: caret.x - margin, y: caret.y }
     s.typing = .Some(Typing { at: at, text: "", w: w, h: h })
     cmds.focus(ui.key("root").child("mat").child("typing").child("draft"))
 }
@@ -447,8 +447,8 @@ priv fn place(mut s: State, x: f32, y: f32, mut cmds: ui.Cmds<Msg>) {
 /// characters, or it grows past the right edge of the mat.
 priv fn typed(mut s: State, move content: str) {
     let .Some(typing) = std.mem.replace(mut s.typing, .None) else { return }
-    let known = bloody_cap.core.has_glyphs(s.font.bytes.view_of(), content) catch {
-        bloody_cap.core.TextError { .. } => {
+    let known = bitemark.core.has_glyphs(s.font.bytes.view_of(), content) catch {
+        bitemark.core.TextError { .. } => {
             s.typing = .Some(move typing)
             return
         }
@@ -458,8 +458,8 @@ priv fn typed(mut s: State, move content: str) {
         s.typing = .Some(move typing)
         return
     }
-    let (w, h) = bloody_cap.core.text_size(s.font.bytes.view_of(), content, text_px(s)) catch {
-        bloody_cap.core.TextError { .. } => {
+    let (w, h) = bitemark.core.text_size(s.font.bytes.view_of(), content, text_px(s)) catch {
+        bitemark.core.TextError { .. } => {
             s.typing = .Some(move typing)
             return
         }
@@ -503,15 +503,15 @@ pub fn match_previews(s: State) -> Stale {
 }
 
 /// The preview that `a` needs, with no image yet.
-priv fn preview_of(a: bloody_cap.core.Annotation) -> Preview {
+priv fn preview_of(a: bitemark.core.Annotation) -> Preview {
     match a {
         .Text { text: content, px, .. } => Preview { text: content.clone(), px: px, id: ui.ImageId { raw: 0 } },
         .Arrow { .. } | .Frame { .. } => Preview { text: "", px: 0, id: ui.ImageId { raw: 0 } },
     }
 }
 
-priv fn drag(mut s: State, kind: ui.DragKind, line: bloody_cap.core.Line) {
-    let next: Option<bloody_cap.core.Annotation> = if kind != .Cancel && is_drag(s, line) { shape(s, line) } else { .None }
+priv fn drag(mut s: State, kind: ui.DragKind, line: bitemark.core.Line) {
+    let next: Option<bitemark.core.Annotation> = if kind != .Cancel && is_drag(s, line) { shape(s, line) } else { .None }
     // A click, which never had a draft, keeps the status.
     if next.is_some() || s.draft.is_some() { s.status = .None }
     s.draft = move next

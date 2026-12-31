@@ -1,4 +1,4 @@
-namespace bloody_cap.app
+namespace bitemark.app
 
 /// Adapts `on` to the returning shape that `Scene.input_with` expects.
 priv fn on_step(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -10,13 +10,13 @@ priv fn source() -> image.Image {
     image.Image { w: 40, h: 30, pixels: Vec.filled(40 * 30 * 4, 255) }
 }
 
-priv fn line(x1: i64, y1: i64, x2: i64, y2: i64) -> bloody_cap.core.Line {
-    bloody_cap.core.Line { from: bloody_cap.core.Point { x: x1, y: y1 }, to: bloody_cap.core.Point { x: x2, y: y2 } }
+priv fn line(x1: i64, y1: i64, x2: i64, y2: i64) -> bitemark.core.Line {
+    bitemark.core.Line { from: bitemark.core.Point { x: x1, y: y1 }, to: bitemark.core.Point { x: x2, y: y2 } }
 }
 
 priv fn pending(request: Request) -> State {
     let state = State { request: request }
-    state.doc.add(bloody_cap.core.Annotation.Arrow { line: line(2, 10, 30, 20), width: 7 })
+    state.doc.add(bitemark.core.Annotation.Arrow { line: line(2, 10, 30, 20), width: 7 })
     state
 }
 
@@ -61,8 +61,8 @@ priv fn click(mut w: ui.Scene<Msg>, mut s: State, key: str) {
     send(mut w, mut s, .Up { x: x, y: y })
 }
 
-priv fn arrow_of(l: bloody_cap.core.Line, width: i64) -> bloody_cap.core.Annotation {
-    bloody_cap.core.Annotation.Arrow { line: l, width: width }
+priv fn arrow_of(l: bitemark.core.Line, width: i64) -> bitemark.core.Annotation {
+    bitemark.core.Annotation.Arrow { line: l, width: width }
 }
 
 test "two arrows and a box stay in order" {
@@ -77,7 +77,7 @@ test "two arrows and a box stay in order" {
     assert state.doc.annotations.len() == 3
     assert state.doc.annotations[0] == arrow_of(line(10, 10, 60, 40), 7)
     assert state.doc.annotations[1] == arrow_of(line(20, 90, 70, 50), 7)
-    assert state.doc.annotations[2] == bloody_cap.core.Annotation.Frame { line: line(40, 20, 100, 80), width: 4 }
+    assert state.doc.annotations[2] == bitemark.core.Annotation.Frame { line: line(40, 20, 100, 80), width: 4 }
     assert state.draft.is_none()
     click(mut w, mut state, "arrow")
     assert state.tool == .Arrow
@@ -129,7 +129,7 @@ test "a drag from left of the capture gives negative pixels and a wider canvas" 
     ready(mut w, state)
     swipe(mut w, mut state, 200.0, 200.0, 300.0, 200.0)
     assert state.doc.annotations[0] == arrow_of(line(-60, 36, 40, 36), 7)
-    let canvas = bloody_cap.core.canvas_of(160, 136, state.doc)
+    let canvas = bitemark.core.canvas_of(160, 136, state.doc)
     assert canvas.x < -60
     assert canvas.w > 160
 }
@@ -156,7 +156,7 @@ test "a capture larger than the mat keeps the canvas at its size" {
     ready(mut w, state)
     swipe(mut w, mut state, 0.0, 44.0, 200.0, 200.0)
     assert state.doc.annotations.len() == 1
-    assert bloody_cap.core.canvas_of(1100, 619, state.doc) == bloody_cap.core.Rect { w: 1100, h: 619 }
+    assert bitemark.core.canvas_of(1100, 619, state.doc) == bitemark.core.Rect { w: 1100, h: 619 }
 }
 
 test "at scale 0.5 a drag gives image pixels" {
@@ -191,10 +191,10 @@ test "undo removes the last annotation with the button and the key" {
 test "a larger window gives more room and a smaller one does not take it away" {
     let state = opened()
     assert mat_origin(state) == ui.canvas.Pt.new(260.0, 120.0)
-    assert state.doc.room == bloody_cap.core.Rect { x: -260, y: -120, w: 680, h: 376 }
+    assert state.doc.room == bitemark.core.Rect { x: -260, y: -120, w: 680, h: 376 }
     assert state.doc.pad == 12
     resize_window(mut state, ui.Size { w: 880.0, h: 520.0 })
-    let larger = bloody_cap.core.Rect { x: -360, y: -170, w: 880, h: 476 }
+    let larger = bitemark.core.Rect { x: -360, y: -170, w: 880, h: 476 }
     assert state.doc.room == larger
     resize_window(mut state, ui.Size { w: 680.0, h: 420.0 })
     assert state.doc.room == larger
@@ -204,9 +204,9 @@ test "a larger window gives more room and a smaller one does not take it away" {
 test "a screen that is not 2x starts the room over" {
     let state = State {}
     fit(mut state, 1100, 619, 2.0)
-    assert state.doc.room != bloody_cap.core.Rect { w: 1100, h: 619 }
+    assert state.doc.room != bitemark.core.Rect { w: 1100, h: 619 }
     fit(mut state, 1100, 619, 1.0)
-    assert state.doc.room == bloody_cap.core.Rect { w: 1100, h: 619 }
+    assert state.doc.room == bitemark.core.Rect { w: 1100, h: 619 }
 }
 
 test "the window holds the capture and is never smaller than 680 by 420" {
@@ -272,8 +272,8 @@ test "a capture is shown at the size it had on the screen, or smaller to fit" {
 
 /// Gives the state the system font. False where there is none, and the text tests do nothing.
 priv fn with_font(mut s: State) -> bool needs { std.sys.Fs } {
-    s.font = bloody_cap.platform.font() catch {
-        bloody_cap.platform.Error.Unsupported | bloody_cap.platform.Error.Failed { .. } => return false,
+    s.font = bitemark.platform.font() catch {
+        bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => return false,
     }
     true
 }
@@ -305,9 +305,9 @@ priv fn typing_of(s: State) -> str {
     "(closed)"
 }
 
-priv fn origin_of(s: State) -> bloody_cap.core.Point {
+priv fn origin_of(s: State) -> bitemark.core.Point {
     if s.typing is .Some(typing) { return typing.at }
-    bloody_cap.core.Point { x: -9999, y: -9999 }
+    bitemark.core.Point { x: -9999, y: -9999 }
 }
 
 priv fn word_of(s: State, i: u64) -> str {
@@ -346,7 +346,7 @@ test "a click, a word and Enter add a text at that point" {
         let w = scene()
         ready(mut w, state)
         write_at(mut w, mut state, 300.0, 200.0)
-        assert origin_of(state) == bloody_cap.core.Point { x: 38, y: 21 }
+        assert origin_of(state) == bitemark.core.Point { x: 38, y: 21 }
         assert state.status == .Copied
         write(mut w, mut state, "ñandú")
         assert typing_of(state) == "ñandú"
@@ -354,9 +354,9 @@ test "a click, a word and Enter add a text at that point" {
         press(mut w, mut state, .Enter)
         assert state.typing.is_none()
         assert state.doc.annotations.len() == 1
-        let (wide, high) = bloody_cap.core.text_size(state.font.bytes.view_of(), "ñandú", 28)?
-        let at = bloody_cap.core.Point { x: 38, y: 21 }
-        assert state.doc.annotations[0] == bloody_cap.core.Annotation.Text { at: at, text: "ñandú", px: 28, w: wide, h: high }
+        let (wide, high) = bitemark.core.text_size(state.font.bytes.view_of(), "ñandú", 28)?
+        let at = bitemark.core.Point { x: 38, y: 21 }
+        assert state.doc.annotations[0] == bitemark.core.Annotation.Text { at: at, text: "ñandú", px: 28, w: wide, h: high }
         command_z(mut w, mut state)
         assert state.doc.annotations.is_empty()
     }
@@ -393,7 +393,7 @@ test "a click elsewhere and a tool change confirm the text" {
         write_at(mut w, mut state, 300.0, 300.0)
         assert state.doc.annotations.len() == 1
         assert typing_of(state) == ""
-        assert origin_of(state) == bloody_cap.core.Point { x: 38, y: 121 }
+        assert origin_of(state) == bitemark.core.Point { x: 38, y: 121 }
         write(mut w, mut state, "two")
         assert typing_of(state) == "two"
         click(mut w, mut state, "arrow")
@@ -432,9 +432,9 @@ test "a text right of the capture widens the canvas while writing" {
         write(mut w, mut state, "abc")
         assert live_canvas(state).w > 160
         press(mut w, mut state, .Enter)
-        assert bloody_cap.core.canvas_of(160, 136, state.doc).w > 160
+        assert bitemark.core.canvas_of(160, 136, state.doc).w > 160
         command_z(mut w, mut state)
-        assert bloody_cap.core.canvas_of(160, 136, state.doc) == bloody_cap.core.Rect { w: 160, h: 136 }
+        assert bitemark.core.canvas_of(160, 136, state.doc) == bitemark.core.Rect { w: 160, h: 136 }
     }
 }
 
@@ -471,7 +471,7 @@ test "a click near the bottom and right edges keeps the caret inside" {
         let w = scene()
         ready(mut w, state)
         write_at(mut w, mut state, 679.0, 419.0)
-        assert origin_of(state) == bloody_cap.core.Point { x: 378, y: 222 }
+        assert origin_of(state) == bitemark.core.Point { x: 378, y: 222 }
     }
 }
 
@@ -495,8 +495,8 @@ test "copy while writing exports the text" {
     provide { std.sys.Host, ui.desktop.Host.Memory } {
         let state = opened(40.0, 30.0)
         if !with_font(mut state) { return }
-        let font = bloody_cap.platform.font() catch {
-            bloody_cap.platform.Error.Unsupported | bloody_cap.platform.Error.Failed { .. } => return,
+        let font = bitemark.platform.font() catch {
+            bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => return,
         }
         state.tool = .Text
         let w = scene()
@@ -566,8 +566,8 @@ test "a text left of the capture keeps its place after the window shrinks" {
     resize_window(mut state, ui.Size { w: 880.0, h: 520.0 })
     resize_window(mut state, ui.Size { w: 680.0, h: 420.0 })
     // Starts 300 points left of the capture, past the left edge of the mat.
-    let at = bloody_cap.core.Point { x: -300, y: 20 }
-    state.doc.add(bloody_cap.core.Annotation.Text { at: at, text: "abc", px: 28, w: 60, h: 34 })
+    let at = bitemark.core.Point { x: -300, y: 20 }
+    state.doc.add(bitemark.core.Annotation.Text { at: at, text: "abc", px: 28, w: 60, h: 34 })
     let _ = matched(mut state, 7)
     let w = scene()
     let .Some(r) = image_rect(mut w, state, "ink0") else {

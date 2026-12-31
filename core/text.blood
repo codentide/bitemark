@@ -1,4 +1,4 @@
-namespace bloody_cap.core
+namespace bitemark.core
 
 /// The font could not be read, or the text could not be painted with it.
 @derive(Copy) pub struct TextError {}

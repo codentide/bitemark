@@ -1,4 +1,4 @@
-namespace bloody_cap.core
+namespace bitemark.core
 
 /// Returns a new image of the size of `canvas_of`, with the annotations painted in list order.
 /// `source` is left untouched.

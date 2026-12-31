@@ -1,4 +1,4 @@
-namespace bloody_cap.app
+namespace bitemark.app
 
 const MAX_W: f32 = 1100.0
 const MAX_H: f32 = 680.0
@@ -8,26 +8,26 @@ const OUT: str = "annotated.png"
 
 priv fn copy(s: State, source: image.Image, font: [u8]) -> Status needs { ui.desktop.Host } {
     try {
-        let png = bloody_cap.core.export_png(source, s.doc, font)?
-        bloody_cap.platform.copy_png(png.view_of())?
+        let png = bitemark.core.export_png(source, s.doc, font)?
+        bitemark.platform.copy_png(png.view_of())?
         Status.Copied
     } catch {
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Status.CopyFailed,
         svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => Status.CopyFailed,
-        bloody_cap.platform.Error.Unsupported | bloody_cap.platform.Error.Failed { .. } => Status.CopyFailed,
-        bloody_cap.core.TextError { .. } => Status.CopyFailed,
+        bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => Status.CopyFailed,
+        bitemark.core.TextError { .. } => Status.CopyFailed,
     }
 }
 
 priv fn save(s: State, source: image.Image, font: [u8]) -> Status needs { std.sys.Fs } {
     try {
-        std.sys.Fs.write(OUT, bloody_cap.core.export_png(source, s.doc, font)?)?
+        std.sys.Fs.write(OUT, bitemark.core.export_png(source, s.doc, font)?)?
         Status.Saved
     } catch {
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Status.SaveFailed,
         svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => Status.SaveFailed,
         std.sys.IoError { .. } => Status.SaveFailed,
-        bloody_cap.core.TextError { .. } => Status.SaveFailed,
+        bitemark.core.TextError { .. } => Status.SaveFailed,
     }
 }
 
@@ -55,7 +55,7 @@ priv fn view_scale(w: u32, h: u32, density: f32) -> f32 {
 priv fn fit(mut s: State, w: u32, h: u32, density: f32) {
     let scale = view_scale(w, h, density)
     // The room is in image pixels of the old scale, so it starts over.
-    if scale != s.scale { s.doc.room = bloody_cap.core.Rect {} }
+    if scale != s.scale { s.doc.room = bitemark.core.Rect {} }
     s.scale = scale
     s.w = w.to_f32() * scale
     s.h = h.to_f32() * scale
@@ -70,24 +70,24 @@ priv fn window_size(s: State) -> ui.Size {
 
 /// Whether `font` can measure a text.
 priv fn measures(font: [u8]) -> bool {
-    let _ = bloody_cap.core.text_size(font, "A", 28) catch { bloody_cap.core.TextError { .. } => return false }
+    let _ = bitemark.core.text_size(font, "A", 28) catch { bitemark.core.TextError { .. } => return false }
     true
 }
 
 /// Registers the font of the texts in the window. Without it there is no text tool.
-priv fn register(mut s: State, mut win: ui.Window, font: bloody_cap.platform.Font) needs { ui.WindowHost } {
+priv fn register(mut s: State, mut win: ui.Window, font: bitemark.platform.Font) needs { ui.WindowHost } {
     if !measures(font.bytes.view_of()) || !win.font(ui.FACE_USER, font.path, 3u8) { return }
     // With kerning the text would change width when it is confirmed. Nothing to do if refused.
     let _ = win.font_features(ui.FACE_USER, "kern=0")
-    s.font = bloody_cap.platform.Font { path: font.path.clone(), bytes: font.bytes.clone() }
+    s.font = bitemark.platform.Font { path: font.path.clone(), bytes: font.bytes.clone() }
 }
 
 /// The image of a text, or none if it cannot be painted.
-priv fn upload_text(mut win: ui.Window, a: bloody_cap.core.Annotation, font: [u8]) -> ui.ImageId needs { ui.WindowHost } {
+priv fn upload_text(mut win: ui.Window, a: bitemark.core.Annotation, font: [u8]) -> ui.ImageId needs { ui.WindowHost } {
     match a {
         .Text { text: content, px, w, h, .. } => {
-            let bitmap = bloody_cap.core.text_bitmap(font, content, px, w, h) catch {
-                bloody_cap.core.TextError { .. } => return ui.ImageId { raw: 0 },
+            let bitmap = bitemark.core.text_bitmap(font, content, px, w, h) catch {
+                bitemark.core.TextError { .. } => return ui.ImageId { raw: 0 },
             }
             win.upload_image(bitmap.pixels.view_of(), bitmap.w, bitmap.h)
         }
@@ -116,8 +116,8 @@ pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host,
     let state = State { lang: lang }
     fit(mut state, source.w, source.h, 2.0)
     // Without a font the editor still opens: only what has a text fails to export.
-    let font = bloody_cap.platform.font() catch {
-        bloody_cap.platform.Error.Unsupported | bloody_cap.platform.Error.Failed { .. } => bloody_cap.platform.Font {},
+    let font = bitemark.platform.font() catch {
+        bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => bitemark.platform.Font {},
     }
 
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
@@ -129,7 +129,7 @@ pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host,
             { s, shell =>
                 let size = window_size(s)
                 let spec = ui.app.WindowSpec { kind: .Standard { initial_size: size, min: .Some(size) }, capacity: 1024 }
-                shell.window_with(ui.app.MAIN, "Bloody Cap", spec)
+                shell.window_with(ui.app.MAIN, "Bitemark", spec)
             },
             { _, s, v => draw(s, mut v) },
             on,

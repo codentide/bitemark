@@ -6,7 +6,7 @@
 *.exp
 *.o
 *.obj
-/bloody-cap
+/bitemark
 annotated.png
 capture.png
 .claude/settings.local.json

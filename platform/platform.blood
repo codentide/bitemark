@@ -1,4 +1,4 @@
-namespace bloody_cap.platform
+namespace bitemark.platform
 
 /// Result of an interactive area capture.
 pub enum Capture { Taken { png: Vec<u8> }, Cancelled }

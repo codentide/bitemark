@@ -1,6 +1,6 @@
 @AGENTS.md
 
-# Bloody Cap
+# Bitemark
 
 Open source screenshot app written in Blood. macOS first, then Windows and Linux.
 The plan, milestones and architecture rules are in `docs/ROADMAP.md`. Read it before planning.
@@ -18,7 +18,7 @@ Do not install third party Blood skills: they target older versions.
 
 ```bash
 blood check && blood lint && blood test
-blood build -o ./bloody-cap
+blood build -o ./bitemark
 ```
 
 ## Architecture

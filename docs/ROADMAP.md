@@ -1,11 +1,11 @@
-# Bloody Cap: roadmap
+# Bitemark: roadmap
 
 App de capturas open source escrita en Blood. Primero macOS; después Windows y Linux.
 
 ## Carpetas
 
 ```text
-bloody-cap/
+bitemark/
   main.blood        arranque
   core/             documento, shapes, export (sin ventana ni sistema)
   app/              editor y ventana
@@ -136,7 +136,7 @@ Por decidir: cuántos fondos trae y cuál va por defecto.
 
 ## M3. MVP
 
-Queda: `Bloody Cap.app`, que vive en segundo plano y captura con un atajo global, sin terminal.
+Queda: `Bitemark.app`, que vive en segundo plano y captura con un atajo global, sin terminal.
 
 Se verifica:
 
@@ -165,7 +165,7 @@ macOS avisa al abrir una app descargada.
 
 Mismas pruebas, en la misma Mac, varias corridas, reportando la mediana:
 
-| Métrica | Bloody Cap | Shottr |
+| Métrica | Bitemark | Shottr |
 |---|---|---|
 | Del atajo a poder seleccionar | sin medir | sin medir |
 | De la selección al clipboard | sin medir | sin medir |

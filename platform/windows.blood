@@ -1,4 +1,4 @@
-namespace bloody_cap.platform
+namespace bitemark.platform
 
 priv fn windows_capture_area() -> Capture fails { Error } { fail Error.Unsupported }
 
