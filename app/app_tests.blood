@@ -70,7 +70,7 @@ test "only Spanish tags give Spanish" {
 test "copy puts a PNG of the source size on the clipboard" {
     provide { std.sys.MemFs, ui.desktop.Host.Memory } {
         let state = pending(.Copy)
-        perform(mut state, source())
+        perform(mut state, source(), [])
         assert state.status == .Copied
         assert state.request == .None
         let history = ui.desktop.MemoryDesktopCtrl.clipboard_png_history()
@@ -84,7 +84,7 @@ test "a clipboard error is shown as a status" {
     provide { std.sys.MemFs, ui.desktop.Host.Memory } {
         ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "pasteboard busy" }))
         let state = pending(.Copy)
-        perform(mut state, source())
+        perform(mut state, source(), [])
         assert state.status == .CopyFailed
         assert state.request == .None
     }
@@ -93,7 +93,7 @@ test "a clipboard error is shown as a status" {
 test "save writes a PNG of the source size" {
     provide { std.sys.MemFs, ui.desktop.Host.Memory } {
         let state = pending(.Save)
-        perform(mut state, source())
+        perform(mut state, source(), [])
         assert state.status == .Saved
         assert state.request == .None
         assert std.sys.Fs.exists("annotated.png")?

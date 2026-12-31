@@ -129,3 +129,184 @@ test "clipboard errors keep their meaning" {
         assert message == "pasteboard busy"
     }
 }
+
+priv fn painted(bitmap: bloody_cap.core.Bitmap) -> u64 {
+    let count: u64 = 0
+    for i in 0..bitmap.w * bitmap.h {
+        if bitmap.pixels[i * 4 + 3] > 0 { count += 1 }
+    }
+    count
+}
+
+/// The sRGB value of the channel `c` that covers `cover` of a white pixel, mixed in linear light.
+priv fn over_white(c: u64, cover: f64) -> u64 {
+    let v = c.to_f64() / 255.0
+    let ink = if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) }
+    let mix = ink * cover + 1.0 - cover
+    let out = if mix <= 0.0031308 { mix * 12.92 } else { 1.055 * std.f64.pow(mix, 1.0 / 2.4) - 0.055 }
+    (out * 255.0).round().to_u64()
+}
+
+test "accented text leaves colored pixels and is wider than one letter" {
+    if std.os.target() != .MacOs { return }
+    let file = provide { std.sys.Host } { font()? }
+    let bytes = file.bytes.view_of()
+    let (w, h) = bloody_cap.core.text_size(bytes, "ñandú", 28)?
+    let bitmap = bloody_cap.core.text_bitmap(bytes, "ñandú", 28, w, h)?
+    assert bitmap.w == w.to_u64() && bitmap.h == h.to_u64()
+    assert painted(bitmap) > 0
+    // Clear pixels too, or the window darkens the edges when it scales the text.
+    for i in 0..bitmap.w * bitmap.h {
+        assert bitmap.pixels[i * 4] == 255 && bitmap.pixels[i * 4 + 1] == 45 && bitmap.pixels[i * 4 + 2] == 85
+    }
+    let (one, _) = bloody_cap.core.text_size(bytes, "ñ", 28)?
+    assert w > one
+    assert (try bloody_cap.core.text_size(bytes, "ñ", 0)).is_err()
+}
+
+test "render puts exactly the bitmap of a text at its place, cut at the edges" {
+    if std.os.target() != .MacOs { return }
+    let file = provide { std.sys.Host } { font()? }
+    let bytes = file.bytes.view_of()
+    let (w, h) = bloody_cap.core.text_size(bytes, "ñandú", 28)?
+    let bitmap = bloody_cap.core.text_bitmap(bytes, "ñandú", 28, w, h)?
+    let width = w + 20
+    let height = h + 20
+    let white = image.Image { w: width.to_u32(), h: height.to_u32(), pixels: Vec.filled((width * height * 4).to_u64(), 255) }
+    // Inside, past the top left corner and past the bottom right one.
+    for at in [bloody_cap.core.Point { x: 5, y: 7 }, bloody_cap.core.Point { x: -30, y: -12 }, bloody_cap.core.Point { x: width - 40, y: height - 18 }] {
+        let doc = bloody_cap.core.Document {}
+        doc.add(bloody_cap.core.Annotation.Text { at: at, text: "ñandú", px: 28, w: w, h: h })
+        let out = bloody_cap.core.render(white, doc, bytes)?
+        assert out.w == white.w && out.h == white.h
+        let inked: u64 = 0
+        for y in 0..height {
+            for x in 0..width {
+                let inside = x >= at.x && x < at.x + w && y >= at.y && y < at.y + h
+                let alpha: u64 = if inside { bitmap.pixels[(((y - at.y) * w + x - at.x) * 4 + 3).to_u64()].to_u64() } else { 0 }
+                let cover = alpha.to_f64() / 255.0
+                let i = ((y * width + x) * 4).to_u64()
+                assert out.pixels[i].to_u64() == over_white(255, cover)
+                assert out.pixels[i + 1].to_u64() == over_white(45, cover)
+                assert out.pixels[i + 2].to_u64() == over_white(85, cover)
+                assert out.pixels[i + 3] == 255
+                if alpha > 0 { inked += 1 }
+            }
+        }
+        assert inked > 0
+    }
+}
+
+test "a small size cuts the text" {
+    if std.os.target() != .MacOs { return }
+    let file = provide { std.sys.Host } { font()? }
+    let bytes = file.bytes.view_of()
+    let (w, h) = bloody_cap.core.text_size(bytes, "ñandú", 28)?
+    let full = bloody_cap.core.text_bitmap(bytes, "ñandú", 28, w, h)?
+    let cut = bloody_cap.core.text_bitmap(bytes, "ñandú", 28, w / 2, h / 2)?
+    assert cut.w == (w / 2).to_u64() && cut.h == (h / 2).to_u64()
+    assert painted(cut) > 0 && painted(cut) < painted(full)
+    for y in 0..cut.h {
+        for x in 0..cut.w {
+            assert cut.pixels[(y * cut.w + x) * 4 + 3] == full.pixels[(y * full.w + x) * 4 + 3]
+        }
+    }
+    let least = bloody_cap.core.text_bitmap(bytes, "ñandú", 28, 0, -5)?
+    assert least.w == 1 && least.h == 1
+}
+
+test "a tab or a line break takes the place of a space" {
+    if std.os.target() != .MacOs { return }
+    let file = provide { std.sys.Host } { font()? }
+    let bytes = file.bytes.view_of()
+    let (w, h) = bloody_cap.core.text_size(bytes, "a b", 28)?
+    let spaced = bloody_cap.core.text_bitmap(bytes, "a b", 28, w, h)?
+    for content in ["a\tb", "a\nb"] {
+        let (other_w, other_h) = bloody_cap.core.text_size(bytes, content, 28)?
+        assert other_w == w && other_h == h
+        assert bloody_cap.core.text_bitmap(bytes, content, 28, w, h)?.pixels == spaced.pixels
+    }
+}
+
+test "a letter that reaches left of the pen is not cut" {
+    if std.os.target() != .MacOs { return }
+    let file = provide { std.sys.Host } { font()? }
+    let bytes = file.bytes.view_of()
+    let (w, h) = bloody_cap.core.text_size(bytes, "j", 28)?
+    let bitmap = bloody_cap.core.text_bitmap(bytes, "j", 28, w, h)?
+    assert painted(bitmap) > 0
+    // `j` starts inside column 0, so its antialiasing reaches it. A cut letter is solid there.
+    let top_alpha: u64 = 0
+    for y in 0..bitmap.h {
+        top_alpha = std.num.max(top_alpha, bitmap.pixels[y * bitmap.w * 4 + 3].to_u64())
+    }
+    assert top_alpha < 128
+}
+
+priv fn inked(bitmap: bloody_cap.core.Bitmap, x: u64, y: u64) -> bool {
+    bitmap.pixels[(y * bitmap.w + x) * 4 + 3] > 0
+}
+
+priv fn first_inked_row(bitmap: bloody_cap.core.Bitmap) -> u64 {
+    for y in 0..bitmap.h {
+        for x in 0..bitmap.w {
+            if inked(bitmap, x, y) { return y }
+        }
+    }
+    bitmap.h
+}
+
+/// How many columns there are from the first one with ink to the last one.
+priv fn ink_span(bitmap: bloody_cap.core.Bitmap) -> u64 {
+    let first = bitmap.w
+    let end: u64 = 0
+    for y in 0..bitmap.h {
+        for x in 0..bitmap.w {
+            if !inked(bitmap, x, y) { continue }
+            first = std.num.min(first, x)
+            end = std.num.max(end, x + 1)
+        }
+    }
+    if end > first { end - first } else { 0 }
+}
+
+priv fn written(bytes: [u8], content: str) -> bloody_cap.core.Bitmap fails { bloody_cap.core.TextError } {
+    let (w, h) = bloody_cap.core.text_size(bytes, content, 28)?
+    bloody_cap.core.text_bitmap(bytes, content, 28, w, h)?
+}
+
+test "the letters of a text have their shape, size and place" {
+    if std.os.target() != .MacOs { return }
+    let file = provide { std.sys.Host } { font()? }
+    let bytes = file.bytes.view_of()
+
+    // 89 by 33 with the current font; the range leaves room for an update of it.
+    let (w, h) = bloody_cap.core.text_size(bytes, "ñandú", 28)?
+    assert w >= 85 && w <= 93
+    assert h >= 31 && h <= 35
+
+    let accented = written(bytes, "ñandú")?
+    let plain = written(bytes, "nandu")?
+    assert accented.pixels != plain.pixels
+    assert first_inked_row(accented) < first_inked_row(plain)
+
+    let tight = written(bytes, "ñj")?
+    for x in 0..tight.w {
+        assert !inked(tight, x, tight.h - 1)
+    }
+    for y in 0..tight.h {
+        assert !inked(tight, tight.w - 1, y)
+    }
+
+    // An `m` fills most of its advance: its outline is not squeezed.
+    let wide = written(bytes, "m")?
+    assert ink_span(wide) * 3 > (wide.w - 5) * 2
+}
+
+test "a missing font file is a failure" {
+    if std.os.target() != .MacOs { return }
+    provide { std.sys.MemFs } {
+        let found = try font()
+        assert found is .Err(.Failed { .. })
+    }
+}

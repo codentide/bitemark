@@ -14,35 +14,37 @@ priv fn document(s: State) -> bloody_cap.core.Document {
     doc
 }
 
-priv fn copy(s: State, source: image.Image) -> Status needs { ui.desktop.Host } {
+priv fn copy(s: State, source: image.Image, font: [u8]) -> Status needs { ui.desktop.Host } {
     try {
-        let png = bloody_cap.core.export_png(source, document(s))?
+        let png = bloody_cap.core.export_png(source, document(s), font)?
         bloody_cap.platform.copy_png(png.view_of())?
         Status.Copied
     } catch {
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Status.CopyFailed,
         svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => Status.CopyFailed,
         bloody_cap.platform.Error.Unsupported | bloody_cap.platform.Error.Failed { .. } => Status.CopyFailed,
+        bloody_cap.core.TextError { .. } => Status.CopyFailed,
     }
 }
 
-priv fn save(s: State, source: image.Image) -> Status needs { std.sys.Fs } {
+priv fn save(s: State, source: image.Image, font: [u8]) -> Status needs { std.sys.Fs } {
     try {
-        std.sys.Fs.write(OUT, bloody_cap.core.export_png(source, document(s))?)?
+        std.sys.Fs.write(OUT, bloody_cap.core.export_png(source, document(s), font)?)?
         Status.Saved
     } catch {
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Status.SaveFailed,
         svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => Status.SaveFailed,
         std.sys.IoError { .. } => Status.SaveFailed,
+        bloody_cap.core.TextError { .. } => Status.SaveFailed,
     }
 }
 
 /// Does the pending request, if any, and records how it went.
-pub fn perform(mut s: State, source: image.Image) needs { std.sys.Fs, ui.desktop.Host } {
+pub fn perform(mut s: State, source: image.Image, font: [u8]) needs { std.sys.Fs, ui.desktop.Host } {
     match s.request {
         .None => {}
-        .Copy => s.status = copy(s, source),
-        .Save => s.status = save(s, source),
+        .Copy => s.status = copy(s, source, font),
+        .Save => s.status = save(s, source, font),
     }
     s.request = .None
 }
@@ -72,6 +74,10 @@ pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host,
     // The density of the screen is only known once the window is open: start as if it were 2x.
     let state = State { lang: lang }
     resize(mut state, source, 2.0)
+    // Without a font the editor still opens: only what has a text fails to export.
+    let font = bloody_cap.platform.font() catch {
+        bloody_cap.platform.Error.Unsupported | bloody_cap.platform.Error.Failed { .. } => bloody_cap.platform.Font {},
+    }
 
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
@@ -102,7 +108,7 @@ pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host,
             uploaded = true
         }
         if state.request != .None {
-            perform(mut state, source)
+            perform(mut state, source, font.bytes.view_of())
             runner.invalidate_all()
         }
     }

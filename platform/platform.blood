@@ -5,6 +5,18 @@ pub enum Capture { Taken { png: Vec<u8> }, Cancelled }
 
 @derive(Eq) pub enum Error { Unsupported, Failed { message: str } }
 
+/// The font that texts are drawn with. No bytes means that none was loaded.
+pub struct Font { pub path: str = "", pub bytes: Vec<u8> = [] }
+
+/// Reads the system font.
+pub fn font() -> Font needs { std.sys.Fs } fails { Error } {
+    match std.os.target() {
+        .MacOs => macos_font()?,
+        .Windows => windows_font()?,
+        .Linux | .Wasm => linux_font()?,
+    }
+}
+
 /// Lets the user select an area of the screen and returns it as PNG bytes.
 pub fn capture_area() -> Capture needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error } {
     match std.os.target() {

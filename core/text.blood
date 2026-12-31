@@ -1,0 +1,106 @@
+namespace bloody_cap.core
+
+/// The font could not be read, or the text could not be painted with it.
+@derive(Copy) pub struct TextError {}
+
+/// Straight RGBA. Every pixel has the color of the text, also the clear ones.
+pub struct Bitmap { pub w: u64, pub h: u64, pub pixels: Vec<u8> }
+
+/// Room left at each side of a text: letters such as `j` reach left of the pen.
+pub fn text_margin(px: i64) -> i64 { (limited(px) + 15) / 16 }
+
+/// The size of the bitmap that holds `content` at a font size of `px` image pixels.
+pub fn text_size(font: [u8], content: str, px: i64) -> (i64, i64) fails { TextError } {
+    if px < 1 { fail TextError {} }
+    try {
+        let face = text.font.Face.from_bytes(font)?
+        let metrics = face.line_metrics(limited(px).to_f32())?
+        let k = units_to_pixels(face, px)
+        let advance = 0.0
+        for ch in content.chars() {
+            advance += face.advance_width(glyph_of(face, ch)).to_f64() * k
+        }
+        let height = (metrics.ascent - metrics.descent).to_f64()
+        (advance.ceil().to_i64() + 1 + 2 * text_margin(px), height.ceil().to_i64() + 1)
+    } catch { text.font.Error { .. } => fail TextError {} }
+}
+
+/// Paints `content` into a bitmap of `w` by `h` pixels, each at least 1. What does not fit is cut.
+/// The window and the export both draw a text with this, so they cannot differ.
+pub fn text_bitmap(font: [u8], content: str, px: i64, w: i64, h: i64) -> Bitmap fails { TextError } {
+    if px < 1 { fail TextError {} }
+    let wide = std.num.max(w, 1).to_u64()
+    let high = std.num.max(h, 1).to_u64()
+    try {
+        let face = text.font.Face.from_bytes(font)?
+        let metrics = face.line_metrics(limited(px).to_f32())?
+        let k = units_to_pixels(face, px)
+        let outlines = text.font.Scratch.new()
+        let sink = GlyphSink { path: svg.path_buf_new(256), x: text_margin(px).to_f64(), y: metrics.ascent.to_f64(), k: k }
+        for ch in content.chars() {
+            let glyph = glyph_of(face, ch)
+            face.outline_into(glyph, mut outlines, mut sink)?
+            sink.x += face.advance_width(glyph).to_f64() * k
+        }
+        // The canvas refuses absurd sizes, so it goes before anything else is sized by them.
+        let canvas = svg.canvas_try_new(wide, high)?
+        let scratch = svg.raster_scratch_new(wide, high)
+        svg.raster_fill_solid(mut canvas, sink.path, svg.tf_identity(), .NonZero, svg.pack_premul_rgba(svg.rgba(255, 45, 85, 255)), mut scratch)
+        let surface = svg.canvas_into_surface(move canvas)
+        let pixels = std.mem.take(mut surface.pixels)
+        // The window interpolates straight alpha, so a clear pixel without the color would darken the
+        // edges of a scaled text. It also undoes the rounding of faint pixels by the rasterizer.
+        for i in 0..wide * high {
+            pixels[i * 4] = 255
+            pixels[i * 4 + 1] = 45
+            pixels[i * 4 + 2] = 85
+        }
+        Bitmap { w: wide, h: high, pixels: pixels }
+    } catch {
+        text.font.Error { .. } => fail TextError {},
+        svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => fail TextError {},
+    }
+}
+
+priv fn units_to_pixels(face: text.font.Face, px: i64) -> f64 {
+    limited(px).to_f64() / face.metrics().units_per_em.to_f64()
+}
+
+/// A text has a single line, so line breaks and tabs count as spaces.
+priv fn glyph_of(face: text.font.Face, ch: std.text.Char) -> text.font.GlyphId {
+    let code: u32 = ch
+    let shown: u32 = if code == '\n' || code == '\r' || code == '\t' { ' ' } else { code }
+    face.glyph_id(shown) ?? text.font.GlyphId.NOTDEF
+}
+
+/// Collects glyph outlines in bitmap pixels. `x` and `y` are the pen on the baseline, and
+/// `k` turns font units, which point up, into pixels.
+priv struct GlyphSink { path: svg.PathBuf, x: f64, y: f64, k: f64 }
+
+impl text.font.OutlineSink for GlyphSink {
+    fn move_to(mut sink: GlyphSink, x: f32, y: f32) {
+        sink.path.move_to(sink.x + x.to_f64() * sink.k, sink.y - y.to_f64() * sink.k)
+    }
+    fn line_to(mut sink: GlyphSink, x: f32, y: f32) {
+        sink.path.line_to(sink.x + x.to_f64() * sink.k, sink.y - y.to_f64() * sink.k)
+    }
+    fn quad_to(mut sink: GlyphSink, cx: f32, cy: f32, x: f32, y: f32) {
+        sink.path.quad_to(
+            sink.x + cx.to_f64() * sink.k,
+            sink.y - cy.to_f64() * sink.k,
+            sink.x + x.to_f64() * sink.k,
+            sink.y - y.to_f64() * sink.k,
+        )
+    }
+    fn cubic_to(mut sink: GlyphSink, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        sink.path.cubic_to(
+            sink.x + c1x.to_f64() * sink.k,
+            sink.y - c1y.to_f64() * sink.k,
+            sink.x + c2x.to_f64() * sink.k,
+            sink.y - c2y.to_f64() * sink.k,
+            sink.x + x.to_f64() * sink.k,
+            sink.y - y.to_f64() * sink.k,
+        )
+    }
+    fn close(mut sink: GlyphSink) { sink.path.close() }
+}

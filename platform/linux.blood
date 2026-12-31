@@ -5,3 +5,5 @@ priv fn linux_capture_area() -> Capture fails { Error } { fail Error.Unsupported
 priv fn linux_copy_png(_png: [u8]) fails { Error } { fail Error.Unsupported }
 
 priv fn linux_locale() -> str { "en" }
+
+priv fn linux_font() -> Font fails { Error } { fail Error.Unsupported }

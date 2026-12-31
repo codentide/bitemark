@@ -1,5 +1,13 @@
 namespace bloody_cap.platform
 
+const FONT_PATH: str = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
+
+priv fn macos_font() -> Font needs { std.sys.Fs } fails { Error } {
+    try { Font { path: FONT_PATH.clone(), bytes: std.sys.Fs.read(FONT_PATH)? } } catch {
+        std.sys.IoError { .. } => fail Error.Failed { message: "could not read the font" },
+    }
+}
+
 /// What to do once `screencapture` has finished.
 @derive(Copy, Eq) priv enum Verdict { ReadFile, Cancel, Fail }
 

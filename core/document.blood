@@ -12,8 +12,13 @@ namespace bloody_cap.core
 @derive(Copy, Eq) pub struct Vertex { pub x: f64, pub y: f64 }
 
 /// `width` is the stroke width in image pixels. `Frame` is a box: `line` holds two
-/// opposite corners, in any order.
-@derive(Eq) pub enum Annotation { Arrow { line: Line, width: i64 }, Frame { line: Line, width: i64 } }
+/// opposite corners, in any order. In a `Text`, `at` is the top left corner of its bitmap,
+/// `px` the font size in image pixels, and `w` and `h` what `text_size` gave.
+@derive(Eq) pub enum Annotation {
+    Arrow { line: Line, width: i64 },
+    Frame { line: Line, width: i64 },
+    Text { at: Point, text: str, px: i64, w: i64, h: i64 },
+}
 
 pub struct Document {
     pub annotations: Vec<Annotation> = [],
@@ -96,7 +101,13 @@ pub fn bounds(a: Annotation) -> Rect {
             }
             all
         }
+        .Text { at, w, h, .. } => text_bounds(at, w, h),
     }
+}
+
+priv fn text_bounds(at: Point, w: i64, h: i64) -> Rect {
+    let found = Rect { x: limited(at.x), y: limited(at.y), w: limited(w), h: limited(h) }
+    if is_empty(found) { Rect {} } else { found }
 }
 
 priv fn outline_bounds(outline: [Vertex; 7]) -> Rect {

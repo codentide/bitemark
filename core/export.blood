@@ -2,20 +2,28 @@ namespace bloody_cap.core
 
 /// Returns a new image of the size of `canvas_of`, with the annotations painted in list order.
 /// `source` is left untouched.
-pub fn render(source: image.Image, doc: Document) -> image.Image fails { svg.Error } {
+/// `font` holds the bytes of the font of the texts, and is only read if there is one.
+pub fn render(source: image.Image, doc: Document, font: [u8]) -> image.Image fails { svg.Error, TextError } {
     let canvas = canvas_of(source.w, source.h, doc)
     let out = backdrop(source, canvas)
+    let light = linear_light()
     for annotation in doc.annotations {
         match annotation {
-            .Arrow { line, width } => paint_arrow(mut out, canvas, arrow_outline(line, width))?,
+            .Arrow { line, width } => paint_arrow(mut out, canvas, arrow_outline(line, width), light.view_of())?,
             .Frame { line, width } => paint_frame(mut out, canvas, frame_sides(line, width)),
+            .Text { at, text: content, px, w, h } => {
+                let area = overlap(text_bounds(at, w, h), canvas)
+                if !is_empty(area) {
+                    paint_text(mut out, canvas, area, at, text_bitmap(font, content, px, w, h)?, light.view_of())
+                }
+            }
         }
     }
     out
 }
 
-pub fn export_png(source: image.Image, doc: Document) -> Vec<u8> fails { image.Error, svg.Error } {
-    image.png_encode(render(source, doc)?)?
+pub fn export_png(source: image.Image, doc: Document, font: [u8]) -> Vec<u8> fails { image.Error, svg.Error, TextError } {
+    image.png_encode(render(source, doc, font)?)?
 }
 
 /// The capture copied into its place on the canvas, over opaque gray.
@@ -55,7 +63,7 @@ priv fn paint_frame(mut target: image.Image, canvas: Rect, sides: [Rect; 4]) {
 }
 
 /// Fills the outline with smooth edges, rasterizing only the part of it that is on the canvas.
-priv fn paint_arrow(mut target: image.Image, canvas: Rect, outline: [Vertex; 7]) fails { svg.Error } {
+priv fn paint_arrow(mut target: image.Image, canvas: Rect, outline: [Vertex; 7], light: [f64]) fails { svg.Error } {
     let area = overlap(outline_bounds(outline), canvas)
     if is_empty(area) { return }
     let w = area.w.to_u64()
@@ -80,20 +88,61 @@ priv fn paint_arrow(mut target: image.Image, canvas: Rect, outline: [Vertex; 7])
     for y in 0..h {
         for x in 0..w {
             // Only the coverage is taken from the mask: its colors are premultiplied.
-            blend(mut target.pixels, ((top + y) * stride + left + x) * 4, mask.pixels[(y * w + x) * 4 + 3])
+            blend(mut target.pixels, ((top + y) * stride + left + x) * 4, mask.pixels[(y * w + x) * 4 + 3], light)
         }
     }
 }
 
-/// Source-over for straight alpha: the arrow color with `alpha` over the pixel at `at`.
-priv fn blend(mut pixels: Vec<u8>, at: u64, alpha: u8) {
+/// Blends the part of the bitmap, placed at `at`, that falls in `area`.
+priv fn paint_text(mut target: image.Image, canvas: Rect, area: Rect, at: Point, bitmap: Bitmap, light: [f64]) {
+    let stride = target.w.to_i64()
+    let row = bitmap.w.to_i64()
+    for y in area.y..area.y + area.h {
+        for x in area.x..area.x + area.w {
+            let from = (((y - at.y) * row + x - at.x) * 4).to_u64()
+            let to = (((y - canvas.y) * stride + x - canvas.x) * 4).to_u64()
+            // The bitmap has the color that `blend` paints, so only its alpha is needed.
+            blend(mut target.pixels, to, bitmap.pixels[from + 3], light)
+        }
+    }
+}
+
+/// The linear light, from 0 to 1, of each value of an sRGB channel.
+priv fn linear_light() -> Vec<f64> {
+    let table: Vec<f64> = Vec.with_capacity(256)
+    for i in 0..256u64 {
+        let v = i.to_f64() / 255.0
+        table.push(if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) })
+    }
+    table
+}
+
+/// The sRGB value of a linear light.
+priv fn srgb(light: f64) -> u8 {
+    let v = if light <= 0.0031308 { light * 12.92 } else { 1.055 * std.f64.pow(light, 1.0 / 2.4) - 0.055 }
+    std.f64.clamp(v * 255.0, 0.0, 255.0).round().to_u64().to_u8()
+}
+
+/// Source-over for straight alpha: the arrow color with `alpha` over the pixel at `at`. It mixes
+/// in linear light, as the window does, with `light` from `linear_light`.
+priv fn blend(mut pixels: Vec<u8>, at: u64, alpha: u8, light: [f64]) {
     if alpha == 0 { return }
+    // Most pixels of a shape are solid: they need no math.
+    if alpha == 255 {
+        pixels[at] = 255
+        pixels[at + 1] = 45
+        pixels[at + 2] = 85
+        pixels[at + 3] = 255
+        return
+    }
     let over = alpha.to_u64() * 255
     let under = pixels[at + 3].to_u64() * (255 - alpha.to_u64())
     // Both weights and their sum are scaled by 255 * 255.
     let total = over + under
-    pixels[at] = ((255 * over + pixels[at].to_u64() * under + total / 2) / total).to_u8()
-    pixels[at + 1] = ((45 * over + pixels[at + 1].to_u64() * under + total / 2) / total).to_u8()
-    pixels[at + 2] = ((85 * over + pixels[at + 2].to_u64() * under + total / 2) / total).to_u8()
+    let top = over.to_f64() / total.to_f64()
+    let bottom = under.to_f64() / total.to_f64()
+    pixels[at] = srgb(light[255] * top + light[pixels[at].to_u64()] * bottom)
+    pixels[at + 1] = srgb(light[45] * top + light[pixels[at + 1].to_u64()] * bottom)
+    pixels[at + 2] = srgb(light[85] * top + light[pixels[at + 2].to_u64()] * bottom)
     pixels[at + 3] = ((total + 127) / 255).to_u8()
 }
