@@ -31,7 +31,7 @@ priv fn is_drag(s: State, line: bloody_cap.core.Line) -> bool {
 }
 
 /// Stroke width in image pixels.
-priv fn arrow_width(s: State) -> i64 { (5.0 / s.scale).to_i64() }
+priv fn arrow_width(s: State) -> i64 { (7.0 / s.scale).to_i64() }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let text = strings(s.lang)
@@ -41,11 +41,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.image("image", size, s.image)
             v.canvas_static("ink", size) { c =>
                 if s.line.from != s.line.to {
-                    let style = ui.canvas.StrokeStyle { width: 5.0, ink: ui.Color.srgb(255, 45, 85, 1.0) }
-                    let parts = bloody_cap.core.arrow_strokes(s.line, arrow_width(s))
-                    stroke(mut c, parts.shaft, s.scale, style)
-                    stroke(mut c, parts.left, s.scale, style)
-                    stroke(mut c, parts.right, s.scale, style)
+                    arrow(mut c, bloody_cap.core.arrow_outline(s.line, arrow_width(s)), s.scale)
                 }
             }
             v.on_drag { ev =>
@@ -69,10 +65,30 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn stroke(mut c: ui.canvas.Ctx, line: bloody_cap.core.Line, scale: f32, style: ui.canvas.StrokeStyle) {
-    let from = ui.canvas.Pt.new(line.from.x.to_f32() * scale, line.from.y.to_f32() * scale)
-    let to = ui.canvas.Pt.new(line.to.x.to_f32() * scale, line.to.y.to_f32() * scale)
-    c.line(from, to, style)
+/// Fills an arrow outline with five triangles. Each one smooths only its edges on the outline,
+/// so no seam shows where two of them meet.
+priv fn arrow(mut c: ui.canvas.Ctx, outline: [bloody_cap.core.Vertex; 7], scale: f32) {
+    let t1 = point(outline[0], scale)
+    let n1 = point(outline[1], scale)
+    let b1 = point(outline[2], scale)
+    let tip = point(outline[3], scale)
+    let b2 = point(outline[4], scale)
+    let n2 = point(outline[5], scale)
+    let t2 = point(outline[6], scale)
+    tri(mut c, t1, n1, n2, ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA)
+    tri(mut c, t1, n2, t2, ui.engine.TRI_SHARP_AB)
+    tri(mut c, n1, tip, n2, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA)
+    tri(mut c, n1, b1, tip, ui.engine.TRI_SHARP_CA)
+    tri(mut c, n2, tip, b2, ui.engine.TRI_SHARP_AB)
+}
+
+priv fn point(v: bloody_cap.core.Vertex, scale: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(v.x.to_f32() * scale, v.y.to_f32() * scale)
+}
+
+priv fn tri(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas.Pt, sharp: u32) {
+    let ink = ui.Color.srgb(255, 45, 85, 1.0)
+    c.tri(a, b, p, ink, ink, ink, sharp)
 }
 
 pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {

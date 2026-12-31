@@ -9,7 +9,7 @@ const OUT: str = "annotated.png"
 priv fn document(s: State) -> bloody_cap.core.Document {
     let doc = bloody_cap.core.Document {}
     if s.line.from != s.line.to {
-        doc.annotations.push(bloody_cap.core.Annotation.Arrow { line: s.line, width: arrow_width(s) })
+        doc.add(bloody_cap.core.Annotation.Arrow { line: s.line, width: arrow_width(s) })
     }
     doc
 }
@@ -21,6 +21,7 @@ priv fn copy(s: State, source: image.Image) -> Status needs { ui.desktop.Host } 
         Status.Copied
     } catch {
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Status.CopyFailed,
+        svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => Status.CopyFailed,
         bloody_cap.platform.Error.Unsupported | bloody_cap.platform.Error.Failed { .. } => Status.CopyFailed,
     }
 }
@@ -31,6 +32,7 @@ priv fn save(s: State, source: image.Image) -> Status needs { std.sys.Fs } {
         Status.Saved
     } catch {
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Status.SaveFailed,
+        svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => Status.SaveFailed,
         std.sys.IoError { .. } => Status.SaveFailed,
     }
 }

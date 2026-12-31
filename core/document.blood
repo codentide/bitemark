@@ -1,40 +1,153 @@
 namespace bloody_cap.core
 
-/// A point in image pixel coordinates.
+/// A point in image pixel coordinates. Negative ones are left of or above the capture.
 @derive(Copy, Eq) pub struct Point { pub x: i64 = 0, pub y: i64 = 0 }
 
 @derive(Copy, Eq) pub struct Line { pub from: Point = Point {}, pub to: Point = Point {} }
 
-/// `width` is the stroke width in image pixels.
-@derive(Copy, Eq) pub enum Annotation { Arrow { line: Line, width: i64 } }
+/// The pixels from `x` to `x + w` and from `y` to `y + h`, both ends excluded.
+@derive(Copy, Eq) pub struct Rect { pub x: i64 = 0, pub y: i64 = 0, pub w: i64 = 0, pub h: i64 = 0 }
 
-pub struct Document { pub annotations: Vec<Annotation> = [] }
+/// A corner of a filled shape, in image pixel coordinates.
+@derive(Copy, Eq) pub struct Vertex { pub x: f64, pub y: f64 }
 
-/// The three strokes of an arrow: the shaft and both sides of the head.
-pub struct Strokes { pub shaft: Line, pub left: Line, pub right: Line }
+/// `width` is the stroke width in image pixels. `Frame` is a box: `line` holds two
+/// opposite corners, in any order.
+@derive(Eq) pub enum Annotation { Arrow { line: Line, width: i64 }, Frame { line: Line, width: i64 } }
 
-/// Head sides are the reversed shaft rotated about 30 degrees, using
-/// integer factors: cos 30 = 866/1000 and sin 30 = 500/1000.
-pub fn arrow_strokes(line: Line, width: i64) -> Strokes {
-    let head = width * 24 / 5
-    let dx = line.from.x - line.to.x
-    let dy = line.from.y - line.to.y
-    let len = isqrt(dx * dx + dy * dy)
-    if len == 0 { return Strokes { shaft: line, left: line, right: line } }
-    let hx = dx * head / len
-    let hy = dy * head / len
-    let left = Point { x: line.to.x + (hx * 866 - hy * 500) / 1000, y: line.to.y + (hx * 500 + hy * 866) / 1000 }
-    let right = Point { x: line.to.x + (hx * 866 + hy * 500) / 1000, y: line.to.y + (hy * 866 - hx * 500) / 1000 }
-    Strokes { shaft: line, left: Line { from: line.to, to: left }, right: Line { from: line.to, to: right } }
+pub struct Document {
+    pub annotations: Vec<Annotation> = [],
+    /// The area the canvas may grow into.
+    pub room: Rect = Rect {},
+    /// The air left around what is outside the capture.
+    pub pad: i64 = 0,
 }
 
-priv fn isqrt(n: i64) -> i64 {
-    if n < 2 { return n }
-    let x: i64 = n
-    let next: i64 = (x + 1) / 2
-    while next < x {
-        x = next
-        next = (x + n / x) / 2
+pub fn Document.add(mut d: Document, move a: Annotation) { d.annotations.push(move a) }
+
+/// Removes the last annotation. False if there was none.
+pub fn Document.undo(mut d: Document) -> bool {
+    let _ = d.annotations.pop() catch { NotFound => return false }
+    true
+}
+
+/// Far beyond any screen, and small enough that sums of coordinates never overflow.
+const LIMIT: i64 = 1_099_511_627_776
+
+priv fn limited(v: i64) -> i64 { std.num.clamp(v, -LIMIT, LIMIT) }
+
+/// The corners of the filled arrow: tail, neck, barb, tip, barb, neck, tail.
+pub fn arrow_outline(line: Line, width: i64) -> [Vertex; 7] {
+    let from = Vertex { x: limited(line.from.x).to_f64(), y: limited(line.from.y).to_f64() }
+    let tip = Vertex { x: limited(line.to.x).to_f64(), y: limited(line.to.y).to_f64() }
+    let dx = tip.x - from.x
+    let dy = tip.y - from.y
+    let len = (dx * dx + dy * dy).sqrt()
+    if len == 0.0 || width <= 0 { return [from, from, from, from, from, from, from] }
+    let w = limited(width).to_f64()
+    // Short arrows shrink as a whole, so the head never gets longer than the line.
+    let k = std.f64.min(1.0, len / (5.0 * w))
+    let head = 3.4 * w * k
+    let dir = Vertex { x: dx / len, y: dy / len }
+    let neck = len - 0.88 * head
+    let barb = len - head
+    [
+        along(from, dir, 0.0, 0.2 * w * k),
+        along(from, dir, neck, 0.5 * w * k),
+        along(from, dir, barb, 1.6 * w * k),
+        tip,
+        along(from, dir, barb, -1.6 * w * k),
+        along(from, dir, neck, -0.5 * w * k),
+        along(from, dir, 0.0, -0.2 * w * k),
+    ]
+}
+
+/// The point at `d` along `dir` from `from`, and `side` pixels to its side.
+priv fn along(from: Vertex, dir: Vertex, d: f64, side: f64) -> Vertex {
+    Vertex { x: from.x + dir.x * d - dir.y * side, y: from.y + dir.y * d + dir.x * side }
+}
+
+/// The sides of a box: top, bottom, left, right. They may overlap.
+pub fn frame_sides(line: Line, width: i64) -> [Rect; 4] {
+    if line.from == line.to { return [Rect {}, Rect {}, Rect {}, Rect {}] }
+    let thick = std.num.clamp(width, 0, LIMIT)
+    let out = thick / 2
+    let left = limited(std.num.min(line.from.x, line.to.x)) - out
+    let top = limited(std.num.min(line.from.y, line.to.y)) - out
+    // A flat box is still `thick` wide: twice `out` is one pixel short when `thick` is odd.
+    let right = std.num.max(limited(std.num.max(line.from.x, line.to.x)) + out, left + thick)
+    let bottom = std.num.max(limited(std.num.max(line.from.y, line.to.y)) + out, top + thick)
+    [
+        Rect { x: left, y: top, w: right - left, h: thick },
+        Rect { x: left, y: bottom - thick, w: right - left, h: thick },
+        Rect { x: left, y: top, w: thick, h: bottom - top },
+        Rect { x: right - thick, y: top, w: thick, h: bottom - top },
+    ]
+}
+
+/// The smallest rect that holds every pixel the annotation may paint.
+pub fn bounds(a: Annotation) -> Rect {
+    match a {
+        .Arrow { line, width } => outline_bounds(arrow_outline(line, width)),
+        .Frame { line, width } => {
+            let all = Rect {}
+            for side in frame_sides(line, width) {
+                all = cover(all, side)
+            }
+            all
+        }
     }
-    x
+}
+
+priv fn outline_bounds(outline: [Vertex; 7]) -> Rect {
+    let low = outline[0]
+    let high = outline[0]
+    for v in outline {
+        low = Vertex { x: std.num.min(low.x, v.x), y: std.num.min(low.y, v.y) }
+        high = Vertex { x: std.num.max(high.x, v.x), y: std.num.max(high.y, v.y) }
+    }
+    let x = low.x.floor().to_i64()
+    let y = low.y.floor().to_i64()
+    let found = Rect { x: x, y: y, w: high.x.ceil().to_i64() - x, h: high.y.ceil().to_i64() - y }
+    if is_empty(found) { Rect {} } else { found }
+}
+
+priv fn is_empty(r: Rect) -> bool { r.w <= 0 || r.h <= 0 }
+
+/// The smallest rect that holds both. An empty one adds nothing.
+priv fn cover(a: Rect, b: Rect) -> Rect {
+    if is_empty(b) { return a }
+    if is_empty(a) { return b }
+    let x = std.num.min(a.x, b.x)
+    let y = std.num.min(a.y, b.y)
+    Rect { x: x, y: y, w: std.num.max(a.x + a.w, b.x + b.w) - x, h: std.num.max(a.y + a.h, b.y + b.h) - y }
+}
+
+/// The pixels in both, or an empty `Rect {}`.
+priv fn overlap(a: Rect, b: Rect) -> Rect {
+    let x = std.num.max(a.x, b.x)
+    let y = std.num.max(a.y, b.y)
+    let found = Rect { x: x, y: y, w: std.num.min(a.x + a.w, b.x + b.w) - x, h: std.num.min(a.y + a.h, b.y + b.h) - y }
+    if is_empty(found) { Rect {} } else { found }
+}
+
+/// The area of the exported image for a capture of `w` by `h` pixels. Each side that something
+/// crosses moves out to it plus `pad`, without leaving `room`.
+pub fn canvas_of(w: u32, h: u32, doc: Document) -> Rect {
+    let capture = Rect { w: w.to_i64(), h: h.to_i64() }
+    let pad = std.num.clamp(doc.pad, 0, LIMIT)
+    let left: i64 = 0
+    let top: i64 = 0
+    let right = capture.w
+    let bottom = capture.h
+    for annotation in doc.annotations {
+        let b = bounds(annotation)
+        if is_empty(b) { continue }
+        if b.x < 0 { left = std.num.min(left, b.x - pad) }
+        if b.y < 0 { top = std.num.min(top, b.y - pad) }
+        if b.x + b.w > capture.w { right = std.num.max(right, b.x + b.w + pad) }
+        if b.y + b.h > capture.h { bottom = std.num.max(bottom, b.y + b.h + pad) }
+    }
+    let room = Rect { x: limited(doc.room.x), y: limited(doc.room.y), w: limited(doc.room.w), h: limited(doc.room.h) }
+    overlap(Rect { x: left, y: top, w: right - left, h: bottom - top }, cover(capture, room))
 }

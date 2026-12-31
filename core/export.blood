@@ -1,51 +1,99 @@
 namespace bloody_cap.core
 
-/// Returns a new image with the annotations painted in list order. `source` is left untouched.
-pub fn render(source: image.Image, doc: Document) -> image.Image {
-    let out = image.Image { w: source.w, h: source.h, pixels: source.pixels.view_of().to_vec() }
+/// Returns a new image of the size of `canvas_of`, with the annotations painted in list order.
+/// `source` is left untouched.
+pub fn render(source: image.Image, doc: Document) -> image.Image fails { svg.Error } {
+    let canvas = canvas_of(source.w, source.h, doc)
+    let out = backdrop(source, canvas)
     for annotation in doc.annotations {
         match annotation {
-            .Arrow { line, width } => paint_arrow(mut out, line, width),
+            .Arrow { line, width } => paint_arrow(mut out, canvas, arrow_outline(line, width))?,
+            .Frame { line, width } => paint_frame(mut out, canvas, frame_sides(line, width)),
         }
     }
     out
 }
 
-pub fn export_png(source: image.Image, doc: Document) -> Vec<u8> fails { image.Error } {
-    image.png_encode(render(source, doc))?
+pub fn export_png(source: image.Image, doc: Document) -> Vec<u8> fails { image.Error, svg.Error } {
+    image.png_encode(render(source, doc)?)?
 }
 
-priv fn paint_arrow(mut target: image.Image, line: Line, width: i64) {
-    // A zero length line would still stamp the brush once.
-    if line.from == line.to { return }
-    let parts = arrow_strokes(line, width)
-    let radius = if width / 2 < 1 { 1 } else { width / 2 }
-    for stroke in [parts.shaft, parts.left, parts.right] {
-        paint_line(mut target.pixels, target.w.to_i64(), target.h.to_i64(), stroke, radius)
+/// The capture copied into its place on the canvas, over opaque gray.
+priv fn backdrop(source: image.Image, canvas: Rect) -> image.Image {
+    let w = canvas.w.to_u64()
+    let h = canvas.h.to_u64()
+    let pixels: Vec<u8> = Vec.filled(w * h * 4, 255)
+    for i in 0..w * h {
+        pixels[i * 4] = 28
+        pixels[i * 4 + 1] = 28
+        pixels[i * 4 + 2] = 30
     }
+    // The canvas always holds the whole capture, so its corner is never past 0, 0.
+    let left = (-canvas.x).to_u64()
+    let top = (-canvas.y).to_u64()
+    let row = source.w.to_u64() * 4
+    for y in 0..source.h.to_u64() {
+        pixels.copy_from_slice(((top + y) * w + left) * 4, source.pixels.view_of(), y * row, row)
+    }
+    image.Image { w: canvas.w.to_u32(), h: canvas.h.to_u32(), pixels: pixels }
 }
 
-/// Paints a red line of the given radius into tightly packed RGBA pixels.
-priv fn paint_line(mut pixels: Vec<u8>, w: i64, h: i64, line: Line, radius: i64) {
-    let dx = line.to.x - line.from.x
-    let dy = line.to.y - line.from.y
-    let adx = if dx < 0 { -dx } else { dx }
-    let ady = if dy < 0 { -dy } else { dy }
-    let steps = if adx > ady { adx } else { ady }
-    for i in 0..=steps {
-        let cx = line.from.x + if steps == 0 { 0 } else { dx * i / steps }
-        let cy = line.from.y + if steps == 0 { 0 } else { dy * i / steps }
-        for oy in -radius..=radius {
-            for ox in -radius..=radius {
-                let x = cx + ox
-                let y = cy + oy
-                if ox * ox + oy * oy > radius * radius || x < 0 || y < 0 || x >= w || y >= h { continue }
-                let at = ((y * w + x) * 4).to_u64()
-                pixels[at] = 255
-                pixels[at + 1] = 45
-                pixels[at + 2] = 85
-                pixels[at + 3] = 255
+priv fn paint_frame(mut target: image.Image, canvas: Rect, sides: [Rect; 4]) {
+    let stride = target.w.to_i64()
+    for side in sides {
+        let area = overlap(side, canvas)
+        for y in area.y..area.y + area.h {
+            for x in area.x..area.x + area.w {
+                let at = (((y - canvas.y) * stride + x - canvas.x) * 4).to_u64()
+                target.pixels[at] = 255
+                target.pixels[at + 1] = 45
+                target.pixels[at + 2] = 85
+                target.pixels[at + 3] = 255
             }
         }
     }
+}
+
+/// Fills the outline with smooth edges, rasterizing only the part of it that is on the canvas.
+priv fn paint_arrow(mut target: image.Image, canvas: Rect, outline: [Vertex; 7]) fails { svg.Error } {
+    let area = overlap(outline_bounds(outline), canvas)
+    if is_empty(area) { return }
+    let w = area.w.to_u64()
+    let h = area.h.to_u64()
+
+    let path = svg.path_buf_new(16)
+    let ox = area.x.to_f64()
+    let oy = area.y.to_f64()
+    path.move_to(outline[0].x - ox, outline[0].y - oy)
+    for i in 1..7 {
+        path.line_to(outline[i].x - ox, outline[i].y - oy)
+    }
+    path.close()
+
+    let mask = svg.canvas_try_new(w, h)?
+    let scratch = svg.raster_scratch_new(w, h)
+    svg.raster_fill_solid(mut mask, path, svg.tf_identity(), .NonZero, svg.pack_premul_rgba(svg.rgba(255, 45, 85, 255)), mut scratch)
+
+    let stride = target.w.to_u64()
+    let left = (area.x - canvas.x).to_u64()
+    let top = (area.y - canvas.y).to_u64()
+    for y in 0..h {
+        for x in 0..w {
+            // Only the coverage is taken from the mask: its colors are premultiplied.
+            blend(mut target.pixels, ((top + y) * stride + left + x) * 4, mask.pixels[(y * w + x) * 4 + 3])
+        }
+    }
+}
+
+/// Source-over for straight alpha: the arrow color with `alpha` over the pixel at `at`.
+priv fn blend(mut pixels: Vec<u8>, at: u64, alpha: u8) {
+    if alpha == 0 { return }
+    let over = alpha.to_u64() * 255
+    let under = pixels[at + 3].to_u64() * (255 - alpha.to_u64())
+    // Both weights and their sum are scaled by 255 * 255.
+    let total = over + under
+    pixels[at] = ((255 * over + pixels[at].to_u64() * under + total / 2) / total).to_u8()
+    pixels[at + 1] = ((45 * over + pixels[at + 1].to_u64() * under + total / 2) / total).to_u8()
+    pixels[at + 2] = ((85 * over + pixels[at + 2].to_u64() * under + total / 2) / total).to_u8()
+    pixels[at + 3] = ((total + 127) / 255).to_u8()
 }

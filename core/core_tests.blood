@@ -4,145 +4,413 @@ priv fn solid(w: u32, h: u32, value: u8) -> image.Image {
     image.Image { w: w, h: h, pixels: Vec.filled((w * h * 4).to_u64(), value) }
 }
 
-priv fn one_arrow(from: Point, to: Point, width: i64) -> Document {
-    Document { annotations: [Annotation.Arrow { line: Line { from: from, to: to }, width: width }] }
+priv fn black(w: u32, h: u32) -> image.Image {
+    let out = solid(w, h, 0)
+    for i in 0..(w * h).to_u64() {
+        out.pixels[i * 4 + 3] = 255
+    }
+    out
+}
+
+/// Opaque pixels that all differ, except for one transparent one.
+priv fn noise(w: u32, h: u32) -> image.Image {
+    let out = solid(w, h, 255)
+    for i in 0..(w * h).to_u64() {
+        out.pixels[i * 4] = (i % 251).to_u8()
+        out.pixels[i * 4 + 1] = (i % 241).to_u8()
+    }
+    out.pixels[3] = 0
+    out
+}
+
+priv fn line(x1: i64, y1: i64, x2: i64, y2: i64) -> Line {
+    Line { from: Point { x: x1, y: y1 }, to: Point { x: x2, y: y2 } }
+}
+
+priv fn arrow(x1: i64, y1: i64, x2: i64, y2: i64, width: i64) -> Annotation {
+    Annotation.Arrow { line: line(x1, y1, x2, y2), width: width }
+}
+
+priv fn box_of(x1: i64, y1: i64, x2: i64, y2: i64, width: i64) -> Annotation {
+    Annotation.Frame { line: line(x1, y1, x2, y2), width: width }
+}
+
+priv fn doc_of(move a: Annotation) -> Document {
+    let doc = Document {}
+    doc.add(move a)
+    doc
+}
+
+/// A document that may grow 500 pixels to every side of a 100 by 100 capture.
+priv fn roomy(move a: Annotation) -> Document {
+    let doc = Document { room: Rect { x: -500, y: -500, w: 1100, h: 1100 }, pad: 10 }
+    doc.add(move a)
+    doc
+}
+
+priv fn rgba_at(img: image.Image, x: u64, y: u64) -> [u8; 4] {
+    let at = (y * img.w.to_u64() + x) * 4
+    [img.pixels[at], img.pixels[at + 1], img.pixels[at + 2], img.pixels[at + 3]]
 }
 
 priv fn red_at(img: image.Image, x: u64, y: u64) -> bool {
-    let at = (y * img.w.to_u64() + x) * 4
-    img.pixels[at] == 255 && img.pixels[at + 1] == 45 && img.pixels[at + 2] == 85 && img.pixels[at + 3] == 255
+    rgba_at(img, x, y) == [255u8, 45u8, 85u8, 255u8]
 }
 
-test "head strokes start at the tip and point backwards" {
-    let s = arrow_strokes(Line { from: Point { x: 0, y: 0 }, to: Point { x: 100, y: 0 } }, 5)
-    assert s.left.from == Point { x: 100, y: 0 }
-    assert s.right.from == Point { x: 100, y: 0 }
-    // Head side is 5 * 24 / 5 = 24 pixels long.
-    assert s.left.to == Point { x: 80, y: -12 }
-    assert s.right.to == Point { x: 80, y: 12 }
+priv fn near(v: Vertex, x: f64, y: f64) -> bool {
+    let dx = v.x - x
+    let dy = v.y - y
+    dx * dx + dy * dy < 0.000001
 }
 
-test "a zero length arrow does not divide by zero" {
-    let p = Point { x: 5, y: 5 }
-    let s = arrow_strokes(Line { from: p, to: p }, 10)
-    assert s.left.to == p
+test "the outline of a horizontal arrow" {
+    // Width 5 and length 100: a full head of 17 pixels.
+    let o = arrow_outline(line(0, 0, 100, 0), 5)
+    assert near(o[0], 0.0, 1.0)
+    assert near(o[1], 85.04, 2.5)
+    assert near(o[2], 83.0, 8.0)
+    assert near(o[3], 100.0, 0.0)
+    assert near(o[4], 83.0, -8.0)
+    assert near(o[5], 85.04, -2.5)
+    assert near(o[6], 0.0, -1.0)
 }
 
-test "painting clips at the image edges" {
-    let pixels: Vec<u8> = Vec.filled(4 * 4 * 4, 0)
-    paint_line(mut pixels, 4, 4, Line { from: Point { x: -5, y: 0 }, to: Point { x: 9, y: 0 } }, 1)
-    assert pixels[0] == 255
-    assert pixels[3 * 4 * 4] == 0
+test "the outline turns with a diagonal arrow" {
+    let o = arrow_outline(line(0, 0, 60, 80), 5)
+    assert near(o[0], -0.8, 0.6)
+    assert near(o[1], 49.024, 69.532)
+    assert near(o[2], 43.4, 71.2)
+    assert near(o[3], 60.0, 80.0)
+    assert near(o[4], 56.2, 61.6)
+    assert near(o[5], 53.024, 66.532)
+    assert near(o[6], 0.8, -0.6)
 }
 
-test "arrows are painted in the brand red" {
-    let out = render(solid(100, 100, 0), one_arrow(Point { x: 10, y: 50 }, Point { x: 90, y: 50 }, 4))
+test "a short arrow shrinks as a whole" {
+    // Width 10 and length 25: k is one half, so the head is 17 pixels.
+    let o = arrow_outline(line(0, 0, 25, 0), 10)
+    assert near(o[0], 0.0, 1.0)
+    assert near(o[1], 10.04, 2.5)
+    assert near(o[2], 8.0, 8.0)
+    assert near(o[3], 25.0, 0.0)
+    assert near(o[4], 8.0, -8.0)
+    assert near(o[5], 10.04, -2.5)
+    assert near(o[6], 0.0, -1.0)
+}
+
+test "a zero length arrow is a single point that paints and grows nothing" {
+    for v in arrow_outline(line(5, 7, 5, 7), 10) {
+        assert v == Vertex { x: 5.0, y: 7.0 }
+    }
+    let source = solid(100, 100, 7)
+    let doc = roomy(arrow(-50, -50, -50, -50, 10))
+    assert bounds(arrow(-50, -50, -50, -50, 10)) == Rect {}
+    assert canvas_of(100, 100, doc) == Rect { w: 100, h: 100 }
+    assert render(source, doc)?.pixels == source.pixels
+}
+
+test "bounds hold the whole outline and the whole box" {
+    assert bounds(arrow(0, 0, 100, 0, 5)) == Rect { x: 0, y: -8, w: 100, h: 16 }
+    assert bounds(box_of(10, 20, 40, 60, 4)) == Rect { x: 8, y: 18, w: 34, h: 44 }
+}
+
+test "arrows are painted in the brand red with smooth edges" {
+    let out = render(black(100, 100), doc_of(arrow(10, 20, 90, 70, 7)))?
+    let edges: u64 = 0
+    let full: u64 = 0
+    for y in 0..100u64 {
+        for x in 0..100u64 {
+            let red = rgba_at(out, x, y)[0]
+            if red > 0 && red < 255 { edges += 1 }
+            if red_at(out, x, y) { full += 1 }
+        }
+    }
+    assert edges > 0
+    assert full > 0
+}
+
+test "the sides of a box are thick towards the inside" {
+    let sides = frame_sides(line(10, 20, 40, 60), 4)
+    assert sides[0] == Rect { x: 8, y: 18, w: 34, h: 4 }
+    assert sides[1] == Rect { x: 8, y: 58, w: 34, h: 4 }
+    assert sides[2] == Rect { x: 8, y: 18, w: 4, h: 44 }
+    assert sides[3] == Rect { x: 38, y: 18, w: 4, h: 44 }
+
+    let out = render(solid(60, 80, 0), doc_of(box_of(10, 20, 40, 60, 4)))?
+    assert red_at(out, 8, 18) && red_at(out, 41, 61) && red_at(out, 11, 40) && red_at(out, 38, 40)
+    assert !red_at(out, 7, 18) && !red_at(out, 42, 40) && !red_at(out, 12, 40) && !red_at(out, 37, 40)
+}
+
+test "a box drawn from each pair of corners gives the same pixels" {
+    let source = solid(60, 60, 0)
+    let first = render(source, doc_of(box_of(10, 15, 45, 50, 5)))?
+    assert first.pixels != source.pixels
+    assert render(source, doc_of(box_of(45, 50, 10, 15, 5)))?.pixels == first.pixels
+    assert render(source, doc_of(box_of(10, 50, 45, 15, 5)))?.pixels == first.pixels
+    assert render(source, doc_of(box_of(45, 15, 10, 50, 5)))?.pixels == first.pixels
+}
+
+test "a flat box paints a line and two equal corners paint nothing" {
+    let source = solid(40, 40, 0)
+    for width in [1i64, 4i64, 7i64] {
+        assert red_at(render(source, doc_of(box_of(20, 5, 20, 35, width)))?, 20, 20)
+        assert red_at(render(source, doc_of(box_of(5, 20, 35, 20, width)))?, 20, 20)
+    }
+    let empty = box_of(20, 20, 20, 20, 7)
+    assert bounds(box_of(-20, -20, -20, -20, 7)) == Rect {}
+    assert canvas_of(40, 40, roomy(box_of(-20, -20, -20, -20, 7))) == Rect { w: 40, h: 40 }
+    assert render(source, doc_of(move empty))?.pixels == source.pixels
+}
+
+test "a flat box of odd width is exactly that wide" {
+    assert bounds(box_of(20, 5, 20, 35, 7)) == Rect { x: 17, y: 2, w: 7, h: 36 }
+    assert bounds(box_of(5, 20, 35, 20, 7)) == Rect { x: 2, y: 17, w: 36, h: 7 }
+    assert bounds(box_of(10, 20, 40, 60, 7)) == Rect { x: 7, y: 17, w: 36, h: 46 }
+    assert bounds(box_of(20, 5, 20, 35, 1)) == Rect { x: 20, y: 5, w: 1, h: 30 }
+    let out = render(solid(40, 40, 0), doc_of(box_of(20, 5, 20, 35, 1)))?
+    assert red_at(out, 20, 20)
+    assert !red_at(out, 19, 20) && !red_at(out, 21, 20)
+}
+
+test "an arrow without width paints and grows nothing" {
+    let source = solid(100, 100, 7)
+    for width in [0i64, -1i64] {
+        for v in arrow_outline(line(50, 50, -20, 50), width) {
+            assert v == Vertex { x: 50.0, y: 50.0 }
+        }
+        assert bounds(arrow(50, 50, -20, 50, width)) == Rect {}
+        let doc = roomy(arrow(50, 50, -20, 50, width))
+        assert canvas_of(100, 100, doc) == Rect { w: 100, h: 100 }
+        assert render(source, doc)?.pixels == source.pixels
+    }
+}
+
+test "every annotation in the document is painted" {
+    let doc = doc_of(arrow(5, 10, 50, 10, 5))
+    doc.add(box_of(5, 60, 50, 80, 4))
+    let out = render(solid(60, 90, 0), doc)?
+    assert red_at(out, 10, 10)
+    assert red_at(out, 4, 70)
+}
+
+test "the last annotation goes on top" {
+    let source = solid(60, 60, 0)
+    let under = arrow(5, 8, 55, 50, 7)
+    let doc = doc_of(move under)
+    doc.add(box_of(20, 10, 45, 50, 6))
+    assert doc.annotations[1] == box_of(20, 10, 45, 50, 6)
+    // Where the box crosses the soft edge of the arrow, its pixels stay solid.
+    let out = render(source, doc)?
+    let alone = render(source, doc_of(box_of(20, 10, 45, 50, 6)))?
+    for y in 0..60u64 {
+        for x in 0..60u64 {
+            if red_at(alone, x, y) { assert red_at(out, x, y) }
+        }
+    }
+}
+
+test "undo removes the last annotation until there is none" {
+    let doc = doc_of(arrow(1, 1, 30, 30, 5))
+    doc.add(box_of(2, 2, 20, 20, 3))
+    assert doc.undo()
+    assert doc.annotations.len() == 1
+    assert doc.annotations[0] == arrow(1, 1, 30, 30, 5)
+    assert doc.undo()
+    assert doc.annotations.is_empty()
+    assert !doc.undo()
+}
+
+test "the blend is source-over for straight alpha" {
+    let opaque: Vec<u8> = [0u8, 0u8, 0u8, 255u8]
+    blend(mut opaque, 0, 128)
+    assert opaque == [128u8, 23u8, 43u8, 255u8]
+
+    let clear: Vec<u8> = [10u8, 20u8, 30u8, 0u8]
+    blend(mut clear, 0, 128)
+    assert clear == [255u8, 45u8, 85u8, 128u8]
+
+    let half: Vec<u8> = [0u8, 0u8, 0u8, 128u8]
+    blend(mut half, 0, 128)
+    assert half == [170u8, 30u8, 57u8, 192u8]
+
+    let kept: Vec<u8> = [10u8, 20u8, 30u8, 40u8]
+    blend(mut kept, 0, 0)
+    assert kept == [10u8, 20u8, 30u8, 40u8]
+}
+
+test "an arrow over transparent pixels keeps its color and a soft alpha" {
+    let out = render(solid(100, 100, 0), doc_of(arrow(10, 20, 90, 70, 7)))?
+    let soft: u64 = 0
+    for y in 0..100u64 {
+        for x in 0..100u64 {
+            let p = rgba_at(out, x, y)
+            if p[3] > 0 && p[3] < 255 {
+                assert p[0] == 255 && p[1] == 45 && p[2] == 85
+                soft += 1
+            }
+        }
+    }
+    assert soft > 0
+}
+
+test "each side grows only when something crosses it" {
+    assert canvas_of(100, 100, roomy(arrow(50, 50, -20, 50, 5))) == Rect { x: -30, y: 0, w: 130, h: 100 }
+    assert canvas_of(100, 100, roomy(arrow(50, 50, 120, 50, 5))) == Rect { x: 0, y: 0, w: 130, h: 100 }
+    assert canvas_of(100, 100, roomy(arrow(50, 50, 50, -20, 5))) == Rect { x: 0, y: -30, w: 100, h: 130 }
+    assert canvas_of(100, 100, roomy(arrow(50, 50, 50, 120, 5))) == Rect { x: 0, y: 0, w: 100, h: 130 }
+}
+
+test "the canvas never grows past the room" {
+    let doc = Document { room: Rect { x: -15, y: 0, w: 115, h: 100 }, pad: 10 }
+    doc.add(arrow(50, 50, -20, 50, 5))
+    doc.add(arrow(50, 50, 50, 140, 5))
+    assert canvas_of(100, 100, doc) == Rect { x: -15, y: 0, w: 115, h: 100 }
+    let out = render(solid(100, 100, 0), doc)?
+    assert out.w == 115 && out.h == 100
+}
+
+test "an empty room never lets the canvas grow" {
+    let source = solid(100, 100, 0)
+    for width in [0i64, 100i64] {
+        let doc = Document { room: Rect { x: -50, y: -50, w: width, h: 100 - width }, pad: 10 }
+        doc.add(arrow(50, 50, -20, 50, 5))
+        assert canvas_of(100, 100, doc) == Rect { w: 100, h: 100 }
+    }
+    // Half of this one is above the edge it runs along.
+    let edge = doc_of(arrow(10, 0, 90, 0, 7))
+    assert canvas_of(100, 100, edge) == Rect { w: 100, h: 100 }
+    let out = render(source, edge)?
+    assert out.w == 100 && out.h == 100
+    assert red_at(out, 50, 0)
+}
+
+test "a bound exactly on the edge adds nothing" {
+    assert canvas_of(100, 100, roomy(arrow(50, 50, 0, 50, 5))) == Rect { w: 100, h: 100 }
+    assert canvas_of(100, 100, roomy(arrow(50, 50, 100, 50, 5))) == Rect { w: 100, h: 100 }
+    assert canvas_of(100, 100, roomy(box_of(2, 2, 98, 98, 4))) == Rect { w: 100, h: 100 }
+}
+
+test "undo gives back the size of the capture" {
+    let doc = roomy(arrow(50, 50, -20, 50, 5))
+    assert render(solid(100, 100, 0), doc)?.w == 130
+    assert doc.undo()
+    let out = render(solid(100, 100, 0), doc)?
+    assert out.w == 100 && out.h == 100
+}
+
+test "the grown area is gray and the capture is intact in its new place" {
+    let source = noise(100, 100)
+    // The box stays left of the capture, so none of its pixels are painted over.
+    let out = render(source, roomy(box_of(-30, 10, -10, 40, 2)))?
+    assert out.w == 141 && out.h == 100
+    assert rgba_at(out, 0, 0) == [28u8, 28u8, 30u8, 255u8]
+    assert rgba_at(out, 40, 99) == [28u8, 28u8, 30u8, 255u8]
+    assert red_at(out, 10, 10)
+    for y in 0..100u64 {
+        for x in 0..100u64 {
+            assert rgba_at(out, x + 41, y) == rgba_at(source, x, y)
+        }
+    }
+}
+
+test "the capture moves down and right when the canvas grows up and left" {
+    let source = noise(100, 100)
+    let out = render(source, roomy(box_of(-9, -19, -5, -5, 2)))?
+    assert out.w == 120 && out.h == 130
+    for y in 0..100u64 {
+        for x in 0..100u64 {
+            assert rgba_at(out, x + 20, y + 30) == rgba_at(source, x, y)
+        }
+    }
+}
+
+test "arrows are painted where they are on a grown canvas" {
+    let out = render(solid(100, 100, 0), roomy(arrow(50, 50, -20, 50, 7)))?
+    // Image x 40 is canvas x 70.
+    assert red_at(out, 70, 50)
     assert red_at(out, 20, 50)
 }
 
-test "brush radius is half the width and never under one" {
+test "arrows are painted where they are on a canvas that grew upward" {
+    let out = render(solid(100, 100, 0), roomy(arrow(50, 50, 50, -20, 7)))?
+    assert out.w == 100 && out.h == 130
+    // Canvas y is image y plus 30: these are on the shaft and in the head.
+    assert red_at(out, 50, 70)
+    assert red_at(out, 50, 20)
+    assert !red_at(out, 50, 90)
+}
+
+test "a room smaller than the capture leaves the whole capture" {
+    let doc = Document { room: Rect { x: 10, y: 10, w: 20, h: 20 }, pad: 10 }
+    doc.add(arrow(50, 50, -20, 50, 5))
+    doc.add(arrow(50, 50, 50, 140, 5))
+    assert canvas_of(100, 100, doc) == Rect { w: 100, h: 100 }
+    let out = render(solid(100, 100, 0), doc)?
+    assert out.w == 100 && out.h == 100
+}
+
+test "an extreme room does not trap" {
+    let far = Document { room: Rect { x: std.i64.MAX, y: std.i64.MAX, w: 200, h: 200 }, pad: 10 }
+    far.add(arrow(50, 50, 120, 50, 5))
+    assert canvas_of(100, 100, far) == Rect { w: 130, h: 100 }
+    let all = Document { room: Rect { x: std.i64.MIN, y: std.i64.MIN, w: std.i64.MAX, h: std.i64.MAX }, pad: 10 }
+    all.add(arrow(50, 50, -20, 50, 5))
+    assert canvas_of(100, 100, all) == Rect { x: -30, y: 0, w: 130, h: 100 }
+}
+
+test "coordinates far outside are cut and do not trap" {
     let source = solid(100, 100, 0)
-    let from = Point { x: 10, y: 50 }
-    let to = Point { x: 90, y: 50 }
+    let far: i64 = 1_000_000_000_000
+    for doc in [
+        doc_of(arrow(-far, -far, far, far, 8)),
+        doc_of(arrow(std.i64.MIN, std.i64.MIN, std.i64.MAX, std.i64.MAX, 8)),
+        doc_of(arrow(far, far, far + 100, far, 8)),
+        doc_of(box_of(far, far, far + 10, far + 10, 4)),
+        doc_of(box_of(std.i64.MIN, std.i64.MIN, std.i64.MAX, std.i64.MAX, 4)),
+    ] {
+        assert canvas_of(100, 100, doc) == Rect { w: 100, h: 100 }
+        let out = render(source, doc)?
+        assert out.w == 100 && out.h == 100
+    }
+}
 
-    let odd = render(source, one_arrow(from, to, 7))
-    assert red_at(odd, 20, 53)
-    assert !red_at(odd, 20, 54)
+test "a huge arrow still crosses the capture" {
+    let out = render(solid(100, 100, 0), doc_of(arrow(-100_000, 50, 100, 50, 8)))?
+    assert red_at(out, 50, 50)
+}
 
-    let thin = render(source, one_arrow(from, to, 1))
-    assert red_at(thin, 20, 51)
-    assert !red_at(thin, 20, 52)
-
-    let none = render(source, one_arrow(from, to, 0))
-    assert red_at(none, 20, 51)
-    assert !red_at(none, 20, 52)
+test "far outside with a room grows only to the room" {
+    let doc = roomy(box_of(50, 50, 1_000_000_000_000, 60, 4))
+    assert canvas_of(100, 100, doc) == Rect { w: 600, h: 100 }
+    assert render(solid(100, 100, 0), doc)?.w == 600
 }
 
 test "render leaves the source untouched" {
     let source = solid(20, 20, 7)
-    let out = render(source, one_arrow(Point { x: 2, y: 10 }, Point { x: 18, y: 10 }, 4))
+    let out = render(source, doc_of(arrow(2, 10, 18, 10, 4)))?
     assert out.pixels != source.pixels
     assert source.pixels == solid(20, 20, 7).pixels
 }
 
 test "an empty document keeps the source pixels" {
-    let source = solid(8, 8, 7)
-    source.pixels[13] = 200
-    let out = render(source, Document {})
-    assert out.pixels == source.pixels
-}
-
-test "a zero length arrow paints nothing" {
-    let source = solid(20, 20, 7)
-    let p = Point { x: 10, y: 10 }
-    let out = render(source, one_arrow(p, p, 10))
+    let source = noise(13, 7)
+    let out = render(source, Document {})?
+    assert out.w == 13 && out.h == 7
     assert out.pixels == source.pixels
 }
 
 test "arrows outside the image are clipped" {
     let source = solid(10, 10, 0)
-
-    let across = render(source, one_arrow(Point { x: -20, y: 5 }, Point { x: 30, y: 5 }, 2))
-    assert red_at(across, 0, 5)
-    assert red_at(across, 9, 5)
-
-    let down = render(source, one_arrow(Point { x: 5, y: -20 }, Point { x: 5, y: 30 }, 2))
-    assert red_at(down, 5, 0)
-    assert red_at(down, 5, 9)
-
-    let before = render(source, one_arrow(Point { x: -100, y: -100 }, Point { x: -50, y: -100 }, 4))
+    let before = render(source, doc_of(arrow(-100, -100, -50, -100, 4)))?
     assert before.pixels == source.pixels
-
-    let after = render(source, one_arrow(Point { x: 200, y: 200 }, Point { x: 300, y: 200 }, 4))
+    let after = render(source, doc_of(arrow(200, 200, 300, 200, 4)))?
     assert after.pixels == source.pixels
-}
-
-test "the result has the size of the source" {
-    let out = render(solid(13, 7, 0), one_arrow(Point { x: 1, y: 1 }, Point { x: 11, y: 5 }, 3))
-    assert out.w == 13 && out.h == 7
-    assert out.pixels.len() == 13 * 7 * 4
 }
 
 test "the exported PNG decodes to the rendered image" {
     let source = solid(30, 20, 255)
-    let doc = one_arrow(Point { x: 2, y: 10 }, Point { x: 28, y: 10 }, 4)
+    let doc = roomy(arrow(2, 10, 45, 10, 4))
     let back = image.decode(export_png(source, doc)?.view_of(), image.Caps.default())?
-    assert back.w == 30 && back.h == 20
-    assert back.pixels == render(source, doc).pixels
-}
-
-test "both sides of the arrow head are painted" {
-    let out = render(solid(120, 60, 0), one_arrow(Point { x: 0, y: 30 }, Point { x: 100, y: 30 }, 5))
-    assert red_at(out, 80, 18)
-    assert red_at(out, 80, 42)
-}
-
-test "every annotation in the document is painted" {
-    let doc = Document {
-        annotations: [
-            Annotation.Arrow { line: Line { from: Point { x: 5, y: 5 }, to: Point { x: 50, y: 5 } }, width: 4 },
-            Annotation.Arrow { line: Line { from: Point { x: 5, y: 80 }, to: Point { x: 50, y: 80 } }, width: 4 },
-        ],
-    }
-    let out = render(solid(60, 90, 0), doc)
-    assert red_at(out, 10, 5)
-    assert red_at(out, 10, 80)
-}
-
-test "head strokes rotate with a non horizontal arrow" {
-    let down = arrow_strokes(Line { from: Point { x: 0, y: 0 }, to: Point { x: 0, y: 100 } }, 5)
-    assert down.left.to == Point { x: 12, y: 80 }
-    assert down.right.to == Point { x: -12, y: 80 }
-
-    let slanted = arrow_strokes(Line { from: Point { x: 0, y: 0 }, to: Point { x: 60, y: 80 } }, 5)
-    assert slanted.left.to == Point { x: 58, y: 57 }
-    assert slanted.right.to == Point { x: 39, y: 71 }
-}
-
-test "the brush is round" {
-    let out = render(solid(100, 100, 0), one_arrow(Point { x: 20, y: 50 }, Point { x: 90, y: 50 }, 10))
-    // Radius 5: both ends of the brush axes are painted, the corner of its square is not.
-    assert red_at(out, 15, 50)
-    assert red_at(out, 20, 45)
-    assert !red_at(out, 15, 45)
+    assert back.w == 55 && back.h == 20
+    assert back.pixels == render(source, doc)?.pixels
 }
