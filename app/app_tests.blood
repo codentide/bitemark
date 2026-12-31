@@ -656,10 +656,147 @@ test "without fonts the faces keep their defaults and there is no text tool" {
     }
 }
 
-// The window mixes in linear light: this is the brightness of the white of an icon over the bar.
-test "a dimmed icon looks as dim as in the mock" {
-    let ink = ui.Color.srgb(236, 236, 236, 1.0).r
-    let bar = ui.Color.srgb(44, 44, 44, 1.0).r
-    let seen = ui.linear_to_srgb_u8(DIMMED * ink + (1.0 - DIMMED) * bar)
-    assert seen >= 100 && seen <= 122
+priv fn bar_rect(mut w: ui.Scene<Msg>, key: str) -> ui.Rect {
+    let .Some(r) = w.rect_of(ui.key("root").child("bar").child(key)) else {
+        assert false
+        return ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    }
+    r
+}
+
+/// The width of `content` in the monospace font of the window, which the headless one does not have.
+priv fn mono_w(content: str, size: f32) -> f32 {
+    let count: u64 = 0
+    for _ in content.chars() {
+        count += 1
+    }
+    count.to_f32() * 0.6 * size
+}
+
+test "Save and then Copy close the toolbar" {
+    let state = opened()
+    let w = scene()
+    ready(mut w, state)
+    let save = bar_rect(mut w, "save")
+    let copy = bar_rect(mut w, "copy")
+    assert save.h == 28.0 && copy.h == 28.0
+    assert save.y == 8.0 && copy.y == 8.0
+    assert save.x + save.w + 4.0 == copy.x
+    assert copy.x + copy.w == 670.0
+}
+
+test "the longest notice of each language fits at 680" {
+    for lang in [Lang.En, Lang.Es] {
+        let state = opened()
+        state.lang = lang
+        // Any bytes give the Text button.
+        state.font = bitemark.platform.Font { path: "x", bytes: [1u8] }
+        let w = scene()
+        ready(mut w, state)
+        let undo = bar_rect(mut w, "undo")
+        let text = strings(lang)
+        let longest = std.num.max(mono_w(text.missing_glyph, 12.0), mono_w(text.saved, 12.0))
+        let save = mono_w(text.save, 13.0) + 24.0
+        let copy = mono_w(text.copy, 13.0) + 24.0
+        let notice_x = 670.0 - copy - 4.0 - save - 4.0 - (longest + 8.0)
+        // The free space between them has no width but keeps its two gaps.
+        assert notice_x >= undo.x + undo.w + 8.0
+    }
+}
+
+test "a tool centers its icon and the active one has a line at the bottom of the toolbar" {
+    let state = opened()
+    state.icons = Vec.filled(12, ui.ImageId { raw: 5 })
+    let w = scene()
+    ready(mut w, state)
+    let tool = bar_rect(mut w, "arrow")
+    assert tool == ui.Rect { x: 84.0, y: 8.0, w: 32.0, h: 28.0 }
+    let arrow = ui.key("root").child("bar").child("arrow")
+    let .Some(icon) = w.rect_of(arrow.child("pad").child("icon")) else {
+        assert false
+        return
+    }
+    assert icon == ui.Rect { x: 92.0, y: 14.0, w: 16.0, h: 16.0 }
+    let .Some(mark) = w.rect_of(arrow.child("mark").child("line")) else {
+        assert false
+        return
+    }
+    assert mark == ui.Rect { x: 84.0, y: 40.0, w: 32.0, h: 3.0 }
+    assert w.rect_of(ui.key("root").child("bar").child("frame").child("mark").child("line")).is_none()
+}
+
+test "the color of an icon follows its state" {
+    assert icon_ink(false, false, false) == .Idle
+    assert icon_ink(true, false, false) == .Text
+    assert icon_ink(false, true, false) == .Text
+    assert icon_ink(false, false, true) == .Off
+    assert icon_ink(false, true, true) == .Off
+    assert ink_color(.Idle).r == 163
+    assert ink_color(.Text).r == 255
+    assert ink_color(.Off).r == 100
+}
+
+test "an icon has its color everywhere and its shape in the alpha" {
+    let .Some(pixels) = icon_pixels(.Frame, 32, IDLE) else {
+        assert false
+        return
+    }
+    assert pixels.len() == 32 * 32 * 4
+    for i in 0..32 * 32 {
+        assert pixels[i * 4] == 163 && pixels[i * 4 + 1] == 163 && pixels[i * 4 + 2] == 163
+    }
+    // Corner, left side of the box and its hole.
+    assert pixels[3] == 0
+    assert pixels[(16 * 32 + 4) * 4 + 3] == 255
+    assert pixels[(16 * 32 + 16) * 4 + 3] == 0
+    for icon in [Icon.Arrow, Icon.Text, Icon.Undo] {
+        let .Some(other) = icon_pixels(icon, 32, TEXT) else {
+            assert false
+            return
+        }
+        let solid: u64 = 0
+        for i in 0..32 * 32 {
+            if other[i * 4 + 3] == 255 { solid += 1 }
+        }
+        assert other[3] == 0 && solid > 0
+    }
+}
+
+test "the mat has a dot of 2 by 2 in each cell of 16" {
+    let pixels = dot_pixels()
+    let dotted: u64 = 0
+    for i in 0..TILE * TILE {
+        if pixels[i * 4] == 35 { dotted += 1 } else { assert pixels[i * 4] == 13 }
+        assert pixels[i * 4 + 3] == 255
+    }
+    assert dotted == 32 * 32 * 4
+    assert pixels[(7 * TILE + 7) * 4] == 35
+    assert pixels[(8 * TILE + 8) * 4] == 35
+    assert pixels[(9 * TILE + 8) * 4] == 13
+    assert pixels[(23 * TILE + 23) * 4] == 35
+}
+
+test "the border is outside of the capture, or of the grown canvas" {
+    // The capture is at 260, 120 of the mat, 160 by 136.
+    let state = opened()
+    let sides = border_rects(state)
+    assert sides[0] == ui.Rect { x: 259.0, y: 119.0, w: 162.0, h: 1.0 }
+    assert sides[1] == ui.Rect { x: 259.0, y: 256.0, w: 162.0, h: 1.0 }
+    assert sides[2] == ui.Rect { x: 259.0, y: 120.0, w: 1.0, h: 136.0 }
+    assert sides[3] == ui.Rect { x: 420.0, y: 120.0, w: 1.0, h: 136.0 }
+    state.doc.add(arrow_of(line(-60, 36, 40, 36), 7))
+    let area = live_canvas(state)
+    let grown = border_rects(state)
+    let left = 260.0 + area.x.to_f32()
+    assert area.x < -60
+    assert grown[2].x == left - 1.0
+    assert grown[0].x == left - 1.0
+    assert grown[3].x == 260.0 + (area.x + area.w).to_f32()
+}
+
+test "a capture that fills the mat has no border in sight" {
+    let state = opened(680.0, 376.0)
+    for side in border_rects(state) {
+        assert side.w == 0.0
+    }
 }

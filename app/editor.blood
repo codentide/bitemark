@@ -42,7 +42,9 @@ pub struct State {
     pub draft: Option<bitemark.core.Annotation> = .None,
     pub tool: Tool = .Arrow,
     pub image: ui.ImageId = ui.ImageId { raw: 0 },
-    pub checks: ui.ImageId = ui.ImageId { raw: 0 },
+    pub dots: ui.ImageId = ui.ImageId { raw: 0 },
+    /// One image per icon and color, see `icon_slot`. Empty draws the buttons without icons.
+    pub icons: Vec<ui.ImageId> = [],
     pub w: f32 = 0.0,
     pub h: f32 = 0.0,
     pub scale: f32 = 1.0,
@@ -60,8 +62,8 @@ pub struct State {
 const BAR_H: f32 = 44.0
 /// The line that closes the bar, part of its height.
 const EDGE_H: f32 = 1.0
-/// Side of a square of the mat, and of the image that holds them.
-const CHECK: u64 = 8
+/// Distance between the dots of the mat, and side of the image that holds them.
+const CELL: u64 = 16
 const TILE: u64 = 512
 
 /// How far the pointer must move, in window points, before a press counts as a drag.
@@ -71,8 +73,6 @@ const MIN_DRAG: f32 = 8.0
 /// Font size and height of the text field, in window points.
 const TEXT_PT: f32 = 28.0
 const FIELD_H: f32 = 34.0
-/// Opacity of a dimmed icon. The window mixes in linear light, so it looks brighter than the number.
-const DIMMED: f32 = 0.17
 
 priv fn is_drag(s: State, line: bitemark.core.Line) -> bool {
     let dx = (line.to.x - line.from.x).to_f32() * s.scale
@@ -125,7 +125,7 @@ priv fn joined(old: bitemark.core.Rect, new: bitemark.core.Rect) -> bitemark.cor
 }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let root = v.style(ui.Style { pad: ui.Insets {} })
+    let root = v.style(ui.Style { pad: ui.Insets {}, bg: .Some(color(BACKGROUND)) })
     v.col("root", ui.Box { w: .Fixed { pt: s.win.w }, h: .Fixed { pt: s.win.h }, style: root }) { mut v =>
         v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, Msg.Undo)
         if s.typing.is_some() {
@@ -133,55 +133,90 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.key(.Escape, ui.Mods {}, Msg.Cancel)
         }
         bar(s, mut v)
-        let line = v.style(ui.Style { bg: .Some(gray(44)) })
+        let line = v.style(ui.Style { bg: .Some(color(RAISED)) })
         v.rect("edge", ui.Box { w: .Fill, h: .Fixed { pt: EDGE_H }, style: line })
         mat(s, mut v)
     }
 }
 
-priv fn gray(level: u8) -> ui.Color { ui.Color.srgb(level, level, level, 1.0) }
-
-priv fn brand_red() -> ui.Color { ui.Color.srgb(bitemark.core.RED.r, bitemark.core.RED.g, bitemark.core.RED.b, 1.0) }
-
 priv fn bar(s: State, mut v: ui.View<Msg>) {
     let text = strings(s.lang)
+    let surface = v.style(ui.Style { bg: .Some(color(SURFACE)) })
     // The left padding leaves room for the window buttons.
-    let box = ui.Box { h: .Fixed { pt: BAR_H - EDGE_H }, gap: 4.0, align: .Center, pad: ui.Insets { left: 84.0, top: EDGE_H, right: 10.0 } }
+    let box = ui.Box { w: .Fill, h: .Fixed { pt: BAR_H - EDGE_H }, gap: 4.0, align: .Center, pad: ui.Insets { left: 84.0, top: EDGE_H, right: 10.0 }, style: surface }
     v.row("bar", box) { mut v =>
-        tool(mut v, "arrow", "arrow.up.right", text.arrow, s.tool == .Arrow, false, Msg.Pick(.Arrow))
-        tool(mut v, "frame", "rectangle", text.frame, s.tool == .Frame, false, Msg.Pick(.Frame))
+        tool(s, mut v, "arrow", .Arrow, text.arrow, s.tool == .Arrow, false, Msg.Pick(.Arrow))
+        tool(s, mut v, "frame", .Frame, text.frame, s.tool == .Frame, false, Msg.Pick(.Frame))
         if !s.font.bytes.is_empty() {
-            tool(mut v, "text", "textformat", text.text, s.tool == .Text, false, Msg.Pick(.Text))
+            tool(s, mut v, "text", .Text, text.text, s.tool == .Text, false, Msg.Pick(.Text))
         }
-        let line = v.style(ui.Style { bg: .Some(gray(44)) })
-        v.rect("separator", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 }, style: line })
-        tool(mut v, "undo", "arrow.uturn.backward", text.undo, false, s.doc.annotations.is_empty() && s.typing.is_none(), Msg.Undo)
+        v.col("separator", ui.Box { w: .Fixed { pt: 13.0 }, pad: ui.Insets { left: 6.0, right: 6.0 } }) { mut v =>
+            let line = v.style(ui.Style { bg: .Some(color(LINE)) })
+            v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 }, style: line })
+        }
+        tool(s, mut v, "undo", .Undo, text.undo, false, s.doc.annotations.is_empty() && s.typing.is_none(), Msg.Undo)
         v.rect("gap", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
-        let status = match s.status {
-            .None => "",
-            .Copied => text.copied.clone(),
-            .Saved => text.saved.clone(),
-            .CopyFailed => text.copy_failed.clone(),
-            .SaveFailed => text.save_failed.clone(),
-            .MissingGlyph => text.missing_glyph.clone(),
-        }
-        v.text("status", status, ui.StyleId.none())
-        v.button("copy", text.copy.clone(), Msg.Copy)
-        v.button("save", text.save.clone(), Msg.Save)
+        notice(s, mut v)
+        let save = button_style(mut v, s.faces.regular, TEXT, SURFACE, RAISED, LINE)
+        v.button_box("save", text.save.clone(), .Hug, .Fixed { pt: 28.0 }, save, Msg.Save)
+        let copy = button_style(mut v, s.faces.bold, BACKGROUND, ACTION, ACTION_HOVER, bitemark.core.RED)
+        v.button_box("copy", text.copy.clone(), .Hug, .Fixed { pt: 28.0 }, copy, Msg.Copy)
     }
 }
 
-/// An icon button. `dimmed` is only a look: it still sends its message.
-priv fn tool(mut v: ui.View<Msg>, key: str, symbol: str, label: str, selected: bool, dimmed: bool, move msg: Msg) {
-    let bg = if selected { gray(74) } else { ui.Color.clear() }
-    let hover = if selected { gray(74) } else { gray(38) }
-    let st = v.style(ui.Style { radius: 7.0, bg: .Some(bg), hover_bg: .Some(hover) })
-    let ink = v.style(ui.Style { opacity: if dimmed { DIMMED } else { 1.0 } })
-    v.stack(key, ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }) { mut v =>
+/// A font of the window. The faces the window already has are not asked for explicitly.
+priv fn font_of(face: u8, size: f32) -> ui.Font {
+    ui.Font { face: face, size_pt: size, explicit_face: face != 0u8 && face != ui.FACE_BOLD }
+}
+
+priv fn notice(s: State, mut v: ui.View<Msg>) {
+    let text = strings(s.lang)
+    let (content, ink) = match s.status {
+        .None => ("", GOOD),
+        .Copied => (text.copied.clone(), GOOD),
+        .Saved => (text.saved.clone(), GOOD),
+        .CopyFailed => (text.copy_failed.clone(), ACTION),
+        .SaveFailed => (text.save_failed.clone(), ACTION),
+        .MissingGlyph => (text.missing_glyph.clone(), ACTION),
+    }
+    let st = v.style(ui.Style { pad: ui.Insets { left: 4.0, right: 4.0 }, color: .Some(color(ink)), font: font_of(s.faces.regular, 12.0) })
+    v.text("status", content, st)
+}
+
+priv fn button_style(mut v: ui.View<Msg>, face: u8, ink: bitemark.core.Rgb, fill: bitemark.core.Rgb, hover: bitemark.core.Rgb, pressed: bitemark.core.Rgb) -> ui.StyleId {
+    v.style(ui.Style {
+        pad: ui.Insets { left: 12.0, right: 12.0 },
+        radius: 2.0,
+        bg: .Some(color(fill)),
+        hover_bg: .Some(color(hover)),
+        pressed_bg: .Some(color(pressed)),
+        color: .Some(color(ink)),
+        font: font_of(face, 13.0),
+    })
+}
+
+/// An icon button. `off` is only a look: it still sends its message.
+priv fn tool(s: State, mut v: ui.View<Msg>, key: str, icon: Icon, label: str, selected: bool, off: bool, move msg: Msg) {
+    let none = Option.Some(ui.Color.clear())
+    let st = v.style(ui.Style { bg: none, hover_bg: none, pressed_bg: none })
+    // A stack ignores vertical alignment: what is inside is placed by its padding.
+    v.stack(key, ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 28.0 } }) { mut v =>
         v.button_box("hit", "", .Fixed { pt: 32.0 }, .Fixed { pt: 28.0 }, st, msg)
+        let hit = v.last_id()
         v.describe(if selected { ui.SELECTED } else { 0u8 }, label)
-        v.col("pad", ui.Box { pad: ui.Insets { left: 8.0, top: 6.0 } }) { mut v =>
-            v.icon_styled("icon", symbol, ui.Size { w: 16.0, h: 16.0 }, ui.IconSpec { weight: 1u8 }, ink)
+        let ink = icon_ink(selected, v.is_hovered(hit), off)
+        if s.icons.get_cloned(icon_slot(icon, ink)) is .Some(image) {
+            if image.raw != 0 {
+                v.col("pad", ui.Box { pad: ui.Insets { left: 8.0, top: 6.0 } }) { mut v =>
+                    v.image("icon", ui.Size { w: 16.0, h: 16.0 }, image)
+                }
+            }
+        }
+        if selected {
+            v.col("mark", ui.Box { pad: ui.Insets { top: 32.0 } }) { mut v =>
+                let red = v.style(ui.Style { bg: .Some(color(bitemark.core.RED)) })
+                v.rect("line", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 3.0 }, style: red })
+            }
         }
     }
 }
@@ -191,11 +226,12 @@ priv fn mat(s: State, mut v: ui.View<Msg>) {
     let origin = mat_origin(s)
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("mat", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: clip }) { mut v =>
-        checks(s, mut v, size)
+        dots(s, mut v, size)
         canvas(s, mut v, origin, size)
         v.col("shot", ui.Box { pad: ui.Insets { left: origin.x, top: origin.y } }) { mut v =>
             v.image("image", ui.Size { w: s.w, h: s.h }, s.image)
         }
+        border(s, mut v)
         for i in 0..s.doc.annotations.len() {
             match s.doc.annotations[i] {
                 .Text { at, text: content, px, w, h } => {
@@ -251,7 +287,7 @@ priv fn field(s: State, mut v: ui.View<Msg>, typing: Typing, origin: ui.canvas.P
     let margin = bitemark.core.text_margin(text_px(s))
     let left = std.num.max(origin.x + (typing.at.x + margin).to_f32() * s.scale, 0.0)
     let top = std.num.max(origin.y + typing.at.y.to_f32() * s.scale - 2.0, 0.0)
-    let red = brand_red()
+    let red = color(bitemark.core.RED)
     let none = Option.Some(ui.Color.clear())
     let st = v.style(ui.Style {
         pad: ui.Insets {},
@@ -282,31 +318,75 @@ priv fn to_image(x: f32, y: f32, size: ui.Size, origin: ui.canvas.Pt, scale: f32
     bitemark.core.Point { x: ((inside_x - origin.x) / scale).floor().to_i64(), y: ((inside_y - origin.y) / scale).floor().to_i64() }
 }
 
-priv fn checks(s: State, mut v: ui.View<Msg>, size: ui.Size) {
+priv fn dots(s: State, mut v: ui.View<Msg>, size: ui.Size) {
     let side = TILE.to_f32()
     let columns = (size.w / side).ceil().to_u64()
     let rows = (size.h / side).ceil().to_u64()
     for i in 0..columns * rows {
         let pad = ui.Insets { left: (i % columns).to_f32() * side, top: (i / columns).to_f32() * side }
-        v.col_at("checks", i, ui.Box { pad: pad }) { mut v =>
-            v.image("image", ui.Size { w: side, h: side }, s.checks)
+        v.col_at("dots", i, ui.Box { pad: pad }) { mut v =>
+            v.image("image", ui.Size { w: side, h: side }, s.dots)
         }
     }
 }
 
-/// Straight RGBA pixels of the checkered image.
-priv fn check_pixels() -> Vec<u8> {
+/// Straight RGBA pixels of the dotted image: a dot of 2 by 2 in the middle of each cell.
+priv fn dot_pixels() -> Vec<u8> {
     let out: Vec<u8> = Vec.filled(TILE * TILE * 4, 255)
     for y in 0..TILE {
         for x in 0..TILE {
-            let level: u8 = if (x / CHECK + y / CHECK) % 2 == 0 { 51 } else { 40 }
+            let across = x % CELL
+            let down = y % CELL
+            let dot = (across == 7 || across == 8) && (down == 7 || down == 8)
+            let ink = if dot { RAISED } else { BACKGROUND }
             let at = (y * TILE + x) * 4
-            out[at] = level
-            out[at + 1] = level
-            out[at + 2] = level
+            out[at] = ink.r
+            out[at + 1] = ink.g
+            out[at + 2] = ink.b
         }
     }
     out
+}
+
+/// The four sides (top, bottom, left, right) of a line of 1 point around the capture, or around
+/// the live canvas when it is larger, in points of the mat. Each one is cut to the mat, and is
+/// empty when all of it falls outside.
+priv fn border_rects(s: State) -> [ui.Rect; 4] {
+    let size = mat_size(s)
+    let origin = mat_origin(s)
+    let area = live_canvas(s)
+    let left = origin.x + area.x.to_f32() * s.scale
+    let top = origin.y + area.y.to_f32() * s.scale
+    let right = origin.x + (area.x + area.w).to_f32() * s.scale
+    let bottom = origin.y + (area.y + area.h).to_f32() * s.scale
+    [
+        cut(left - 1.0, top - 1.0, right + 1.0, top, size),
+        cut(left - 1.0, bottom, right + 1.0, bottom + 1.0, size),
+        cut(left - 1.0, top, left, bottom, size),
+        cut(right, top, right + 1.0, bottom, size),
+    ]
+}
+
+priv fn cut(left: f32, top: f32, right: f32, bottom: f32, size: ui.Size) -> ui.Rect {
+    let x = std.num.max(left, 0.0)
+    let y = std.num.max(top, 0.0)
+    let w = std.num.min(right, size.w) - x
+    let h = std.num.min(bottom, size.h) - y
+    if w <= 0.0 || h <= 0.0 { return ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    ui.Rect { x: x, y: y, w: w, h: h }
+}
+
+priv fn border(s: State, mut v: ui.View<Msg>) {
+    let fill = v.style(ui.Style { bg: .Some(color(LINE)) })
+    let sides = border_rects(s)
+    for i in 0..4 {
+        let r = sides[i]
+        if r.w > 0.0 {
+            v.col_at("border", i, ui.Box { pad: ui.Insets { left: r.x, top: r.y } }) { mut v =>
+                v.rect("side", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: fill })
+            }
+        }
+    }
 }
 
 /// A copy of an annotation, which is not `Copy` because of its text.
@@ -346,7 +426,7 @@ priv fn canvas(s: State, mut v: ui.View<Msg>, origin: ui.canvas.Pt, size: ui.Siz
     let top = std.num.max(origin.y + area.y.to_f32() * s.scale, 0.0)
     let right = std.num.min(origin.x + (area.x + area.w).to_f32() * s.scale, size.w)
     let bottom = std.num.min(origin.y + (area.y + area.h).to_f32() * s.scale, size.h)
-    let fill = v.style(ui.Style { bg: .Some(ui.Color.srgb(28, 28, 30, 1.0)) })
+    let fill = v.style(ui.Style { bg: .Some(color(CANVAS)) })
     v.col("canvas", ui.Box { pad: ui.Insets { left: left, top: top } }) { mut v =>
         v.rect("fill", ui.Box { w: .Fixed { pt: right - left }, h: .Fixed { pt: bottom - top }, style: fill })
     }
@@ -399,7 +479,7 @@ priv fn point(v: bitemark.core.Vertex, origin: ui.canvas.Pt, scale: f32) -> ui.c
 }
 
 priv fn tri(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas.Pt, sharp: u32) {
-    let ink = brand_red()
+    let ink = color(bitemark.core.RED)
     c.tri(a, b, p, ink, ink, ink, sharp)
 }
 

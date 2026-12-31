@@ -34,7 +34,7 @@ pub fn strings(lang: Lang) -> Strings {
             saved: "Saved as annotated.png",
             copy_failed: "Could not copy",
             save_failed: "Could not save",
-            missing_glyph: "The font does not have that character",
+            missing_glyph: "The font lacks that character",
         },
         .Es => Strings {
             arrow: "Flecha",

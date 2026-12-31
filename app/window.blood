@@ -142,17 +142,20 @@ pub fn run(source: image.Image, lang: Lang, fonts: bitemark.platform.Fonts) need
         )
         if !running { break }
         if !uploaded {
-            let checks = check_pixels()
+            let dots = dot_pixels()
             let _ = runner.with_window(ui.app.MAIN) { win =>
                 state.image = win.upload_image(source.pixels.view_of(), source.w.to_u64(), source.h.to_u64())
-                state.checks = win.upload_image(checks.view_of(), TILE, TILE)
+                state.dots = win.upload_image(dots.view_of(), TILE, TILE)
                 register(mut state, mut win, fonts)
+                let density: f32 = 2.0
                 if win.window_display() is .Some(display) {
-                    if display.scale > 0.0 && display.scale != 2.0 {
-                        fit(mut state, source.w, source.h, display.scale)
-                        let size = window_size(state)
-                        win.set_logical_size(size.w.to_u32(), size.h.to_u32())
-                    }
+                    if display.scale > 0.0 { density = display.scale }
+                }
+                upload_icons(mut state, mut win, density)
+                if density != 2.0 {
+                    fit(mut state, source.w, source.h, density)
+                    let size = window_size(state)
+                    win.set_logical_size(size.w.to_u32(), size.h.to_u32())
                 }
             }
             runner.invalidate_all()
