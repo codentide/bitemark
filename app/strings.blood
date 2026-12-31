@@ -18,6 +18,7 @@ pub struct Strings {
     pub saved: str,
     pub copy_failed: str,
     pub save_failed: str,
+    pub missing_glyph: str,
 }
 
 pub fn strings(lang: Lang) -> Strings {
@@ -33,6 +34,7 @@ pub fn strings(lang: Lang) -> Strings {
             saved: "Saved as annotated.png",
             copy_failed: "Could not copy",
             save_failed: "Could not save",
+            missing_glyph: "The font does not have that character",
         },
         .Es => Strings {
             arrow: "Flecha",
@@ -45,6 +47,7 @@ pub fn strings(lang: Lang) -> Strings {
             saved: "Guardado como annotated.png",
             copy_failed: "No se pudo copiar",
             save_failed: "No se pudo guardar",
+            missing_glyph: "La fuente no tiene ese carácter",
         },
     }
 }

@@ -19,7 +19,7 @@ namespace bloody_cap.app
 /// What the user asked for and the run loop has not done yet.
 @derive(Copy, Eq) pub enum Request { None, Copy, Save }
 
-@derive(Copy, Eq) pub enum Status { None, Copied, Saved, CopyFailed, SaveFailed }
+@derive(Copy, Eq) pub enum Status { None, Copied, Saved, CopyFailed, SaveFailed, MissingGlyph }
 
 /// The text being written: `at`, `w` and `h` as in `Annotation.Text`.
 pub struct Typing { pub at: bloody_cap.core.Point, pub text: str, pub w: i64, pub h: i64 }
@@ -67,6 +67,8 @@ const MIN_DRAG: f32 = 8.0
 /// Font size and height of the text field, in window points.
 const TEXT_PT: f32 = 28.0
 const FIELD_H: f32 = 34.0
+/// Opacity of a dimmed icon. The window mixes in linear light, so it looks brighter than the number.
+const DIMMED: f32 = 0.17
 
 priv fn is_drag(s: State, line: bloody_cap.core.Line) -> bool {
     let dx = (line.to.x - line.from.x).to_f32() * s.scale
@@ -155,6 +157,7 @@ priv fn bar(s: State, mut v: ui.View<Msg>) {
             .Saved => text.saved.clone(),
             .CopyFailed => text.copy_failed.clone(),
             .SaveFailed => text.save_failed.clone(),
+            .MissingGlyph => text.missing_glyph.clone(),
         }
         v.text("status", status, ui.StyleId.none())
         v.button("copy", text.copy.clone(), Msg.Copy)
@@ -167,7 +170,7 @@ priv fn tool(mut v: ui.View<Msg>, key: str, symbol: str, label: str, selected: b
     let bg = if selected { gray(74) } else { ui.Color.clear() }
     let hover = if selected { gray(74) } else { gray(38) }
     let st = v.style(ui.Style { radius: 7.0, bg: .Some(bg), hover_bg: .Some(hover) })
-    let ink = v.style(ui.Style { opacity: if dimmed { 0.35 } else { 1.0 } })
+    let ink = v.style(ui.Style { opacity: if dimmed { DIMMED } else { 1.0 } })
     v.stack(key, ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }) { mut v =>
         v.button_box("hit", "", .Fixed { pt: 32.0 }, .Fixed { pt: 28.0 }, st, msg)
         v.describe(if selected { ui.SELECTED } else { 0u8 }, label)
@@ -440,10 +443,21 @@ priv fn place(mut s: State, x: f32, y: f32, mut cmds: ui.Cmds<Msg>) {
     cmds.focus(ui.key("root").child("mat").child("typing").child("draft"))
 }
 
-/// Takes the new text of the field, unless it cannot be measured or passes the right edge of
-/// the mat.
+/// Takes the new text of the field, unless it cannot be measured, the font lacks one of its
+/// characters, or it grows past the right edge of the mat.
 priv fn typed(mut s: State, move content: str) {
     let .Some(typing) = std.mem.replace(mut s.typing, .None) else { return }
+    let known = bloody_cap.core.has_glyphs(s.font.bytes.view_of(), content) catch {
+        bloody_cap.core.TextError { .. } => {
+            s.typing = .Some(move typing)
+            return
+        }
+    }
+    if !known {
+        s.status = .MissingGlyph
+        s.typing = .Some(move typing)
+        return
+    }
     let (w, h) = bloody_cap.core.text_size(s.font.bytes.view_of(), content, text_px(s)) catch {
         bloody_cap.core.TextError { .. } => {
             s.typing = .Some(move typing)
@@ -451,7 +465,8 @@ priv fn typed(mut s: State, move content: str) {
         }
     }
     let edge = ((mat_size(s).w - mat_origin(s).x) / s.scale).floor().to_i64()
-    if typing.at.x + w > edge {
+    // A window that shrank can leave the text past the edge: it must still be able to get shorter.
+    if typing.at.x + w > edge && w > typing.w {
         s.typing = .Some(move typing)
         return
     }

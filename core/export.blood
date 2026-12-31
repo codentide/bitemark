@@ -5,8 +5,12 @@ namespace bloody_cap.core
 /// `font` holds the bytes of the font of the texts, and is only read if there is one.
 pub fn render(source: image.Image, doc: Document, font: [u8]) -> image.Image fails { svg.Error, TextError } {
     let canvas = canvas_of(source.w, source.h, doc)
-    let out = backdrop(source, canvas)
+    // A thin and long capture can grow into a canvas of many GB. Dividing cannot overflow.
+    let w = canvas.w.to_u64()
+    let h = canvas.h.to_u64()
+    if h > 0 && w > image.MAX_RASTER_PIXELS / h { fail svg.Error.LimitExceeded }
     let light = linear_light()
+    let out = backdrop(source, canvas, light.view_of())
     for annotation in doc.annotations {
         match annotation {
             .Arrow { line, width } => paint_arrow(mut out, canvas, arrow_outline(line, width), light.view_of())?,
@@ -26,8 +30,9 @@ pub fn export_png(source: image.Image, doc: Document, font: [u8]) -> Vec<u8> fai
     image.png_encode(render(source, doc, font)?)?
 }
 
-/// The capture copied into its place on the canvas, over opaque gray.
-priv fn backdrop(source: image.Image, canvas: Rect) -> image.Image {
+/// The capture in its place on the canvas. A canvas larger than the capture is opaque gray, also
+/// behind its transparent pixels, as on screen. Otherwise the capture is copied unchanged.
+priv fn backdrop(source: image.Image, canvas: Rect, light: [f64]) -> image.Image {
     let w = canvas.w.to_u64()
     let h = canvas.h.to_u64()
     let pixels: Vec<u8> = Vec.filled(w * h * 4, 255)
@@ -43,7 +48,25 @@ priv fn backdrop(source: image.Image, canvas: Rect) -> image.Image {
     for y in 0..source.h.to_u64() {
         pixels.copy_from_slice(((top + y) * w + left) * 4, source.pixels.view_of(), y * row, row)
     }
+    if canvas.w > source.w.to_i64() || canvas.h > source.h.to_i64() {
+        for y in 0..source.h.to_u64() {
+            for x in 0..source.w.to_u64() {
+                let at = ((top + y) * w + left + x) * 4
+                if pixels[at + 3] != 255 { over_gray(mut pixels, at, light) }
+            }
+        }
+    }
     image.Image { w: canvas.w.to_u32(), h: canvas.h.to_u32(), pixels: pixels }
+}
+
+/// Source-over, in linear light, of the pixel at `at` on the gray of the grown canvas.
+priv fn over_gray(mut pixels: Vec<u8>, at: u64, light: [f64]) {
+    let top = pixels[at + 3].to_f64() / 255.0
+    let bottom = 1.0 - top
+    pixels[at] = srgb(light[pixels[at].to_u64()] * top + light[28] * bottom)
+    pixels[at + 1] = srgb(light[pixels[at + 1].to_u64()] * top + light[28] * bottom)
+    pixels[at + 2] = srgb(light[pixels[at + 2].to_u64()] * top + light[30] * bottom)
+    pixels[at + 3] = 255
 }
 
 priv fn paint_frame(mut target: image.Image, canvas: Rect, sides: [Rect; 4]) {

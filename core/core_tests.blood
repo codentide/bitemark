@@ -331,7 +331,9 @@ test "the grown area is gray and the capture is intact in its new place" {
     assert red_at(out, 10, 10)
     for y in 0..100u64 {
         for x in 0..100u64 {
-            assert rgba_at(out, x + 41, y) == rgba_at(source, x, y)
+            // The one transparent pixel of the source shows the gray.
+            let kept = if x == 0 && y == 0 { [28u8, 28u8, 30u8, 255u8] } else { rgba_at(source, x, y) }
+            assert rgba_at(out, x + 41, y) == kept
         }
     }
 }
@@ -342,7 +344,8 @@ test "the capture moves down and right when the canvas grows up and left" {
     assert out.w == 120 && out.h == 130
     for y in 0..100u64 {
         for x in 0..100u64 {
-            assert rgba_at(out, x + 20, y + 30) == rgba_at(source, x, y)
+            let kept = if x == 0 && y == 0 { [28u8, 28u8, 30u8, 255u8] } else { rgba_at(source, x, y) }
+            assert rgba_at(out, x + 20, y + 30) == kept
         }
     }
 }
@@ -480,4 +483,34 @@ test "the bounds of a text are its place and size, and the canvas grows with one
     assert bounds(label(5, 5, 0, 12)) == Rect {}
     assert canvas_of(100, 100, roomy(label(-20, 30, 15, 12))) == Rect { x: -30, y: 0, w: 130, h: 100 }
     assert canvas_of(100, 100, roomy(label(95, 95, 15, 12))) == Rect { x: 0, y: 0, w: 120, h: 117 }
+}
+
+test "a grown canvas is gray behind the transparent pixels of the capture" {
+    let source = solid(100, 100, 255)
+    // White at half and at no alpha.
+    source.pixels[3] = 128
+    source.pixels[7] = 0
+    let out = render(source, roomy(box_of(-30, 10, -10, 40, 2)), [])?
+    // Half white over the gray, mixed in linear light: worked out apart from this code.
+    assert rgba_at(out, 41, 0) == [189u8, 189u8, 189u8, 255u8]
+    assert rgba_at(out, 42, 0) == [28u8, 28u8, 30u8, 255u8]
+    assert rgba_at(out, 43, 0) == [255u8, 255u8, 255u8, 255u8]
+    // Without growing, the capture keeps its alpha.
+    assert render(source, Document {}, [])?.pixels == source.pixels
+}
+
+test "a canvas with too many pixels is refused before it is allocated" {
+    // Sides of 2 to the 39: their product does not fit in 64 bits.
+    let side: i64 = 549_755_813_888
+    let doc = Document { room: Rect { w: 2 * side, h: 2 * side } }
+    doc.add(box_of(side, side, side + 10, side + 10, 4))
+    let refused = try {
+        let _ = render(solid(1, 1, 0), doc, [])?
+        false
+    } catch {
+        TextError { .. } => false,
+        svg.Error.LimitExceeded => true,
+        svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension => false,
+    }
+    assert refused
 }

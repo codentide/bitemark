@@ -310,3 +310,14 @@ test "a missing font file is a failure" {
         assert found is .Err(.Failed { .. })
     }
 }
+
+test "the font tells which characters it lacks" {
+    let file = provide { std.sys.Host } { font()? }
+    let bytes = file.bytes.view_of()
+    assert bloody_cap.core.has_glyphs(bytes, "")?
+    assert bloody_cap.core.has_glyphs(bytes, "ñandú 100%\n\t\r")?
+    for content in ["👍", "日本", "ok ✓"] {
+        assert !bloody_cap.core.has_glyphs(bytes, content)?
+    }
+    assert (try bloody_cap.core.has_glyphs([], "a")).is_err()
+}

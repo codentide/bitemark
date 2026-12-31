@@ -25,6 +25,17 @@ pub fn text_size(font: [u8], content: str, px: i64) -> (i64, i64) fails { TextEr
     } catch { text.font.Error { .. } => fail TextError {} }
 }
 
+/// Whether the font has a glyph for every character of `content`.
+pub fn has_glyphs(font: [u8], content: str) -> bool fails { TextError } {
+    try {
+        let face = text.font.Face.from_bytes(font)?
+        for ch in content.chars() {
+            if face.glyph_id(shown_code(ch)).is_none() { return false }
+        }
+        true
+    } catch { text.font.Error { .. } => fail TextError {} }
+}
+
 /// Paints `content` into a bitmap of `w` by `h` pixels, each at least 1. What does not fit is cut.
 /// The window and the export both draw a text with this, so they cannot differ.
 pub fn text_bitmap(font: [u8], content: str, px: i64, w: i64, h: i64) -> Bitmap fails { TextError } {
@@ -66,11 +77,14 @@ priv fn units_to_pixels(face: text.font.Face, px: i64) -> f64 {
     limited(px).to_f64() / face.metrics().units_per_em.to_f64()
 }
 
-/// A text has a single line, so line breaks and tabs count as spaces.
 priv fn glyph_of(face: text.font.Face, ch: std.text.Char) -> text.font.GlyphId {
+    face.glyph_id(shown_code(ch)) ?? text.font.GlyphId.NOTDEF
+}
+
+/// A text has a single line, so line breaks and tabs count as spaces.
+priv fn shown_code(ch: std.text.Char) -> u32 {
     let code: u32 = ch
-    let shown: u32 = if code == '\n' || code == '\r' || code == '\t' { ' ' } else { code }
-    face.glyph_id(shown) ?? text.font.GlyphId.NOTDEF
+    if code == '\n' || code == '\r' || code == '\t' { ' ' } else { code }
 }
 
 /// Collects glyph outlines in bitmap pixels. `x` and `y` are the pen on the baseline, and

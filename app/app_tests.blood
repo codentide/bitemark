@@ -578,3 +578,54 @@ test "a text left of the capture keeps its place after the window shrinks" {
     assert r.y == 44.0 + mat_origin(state).y + 20.0
     assert r.w == 60.0 && r.h == 34.0
 }
+
+test "a character the font lacks is refused with a notice" {
+    provide { std.sys.Host } {
+        let state = opened()
+        if !with_font(mut state) { return }
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 200.0)
+        write(mut w, mut state, "ok")
+        for content in ["👍", "日本", "✓"] {
+            write(mut w, mut state, content)
+            assert typing_of(state) == "ok"
+            assert state.status == .MissingGlyph
+        }
+        // The field dropped them too, and the next change clears the notice.
+        write(mut w, mut state, "a")
+        assert typing_of(state) == "oka"
+        assert state.status == .None
+    }
+}
+
+test "a text left past the edge by a smaller window can still be shortened" {
+    provide { std.sys.Host } {
+        let state = opened()
+        if !with_font(mut state) { return }
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 560.0, 200.0)
+        write(mut w, mut state, "AAA")
+        assert typing_of(state) == "AAA"
+        // The edge of the mat moves to 340, left of where even two letters end.
+        resize_window(mut state, ui.Size { w: 520.0, h: 420.0 })
+        ready(mut w, state)
+        press(mut w, mut state, .Backspace)
+        assert typing_of(state) == "AA"
+        if state.typing is .Some(typing) { assert typing.at.x + typing.w > 340 }
+        // It is still past the edge, so it cannot get longer.
+        write(mut w, mut state, "A")
+        assert typing_of(state) == "AA"
+    }
+}
+
+// The window mixes in linear light: this is the brightness of the white of an icon over the bar.
+test "a dimmed icon looks as dim as in the mock" {
+    let ink = ui.Color.srgb(236, 236, 236, 1.0).r
+    let bar = ui.Color.srgb(44, 44, 44, 1.0).r
+    let seen = ui.linear_to_srgb_u8(DIMMED * ink + (1.0 - DIMMED) * bar)
+    assert seen >= 100 && seen <= 122
+}
