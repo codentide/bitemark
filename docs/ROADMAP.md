@@ -83,6 +83,8 @@ Decidido por Marco al probar M0:
 Propuesto, a cerrar en `/blueprint` con un mock:
 
 - Barra arriba con los modos y el activo resaltado; Copiar y Guardar en la misma barra.
+  Tiene que ocupar la franja del título: en M0 los botones de la ventana tapan la parte de arriba de la
+  captura (visto por Marco con una captura chica).
 - Flecha rellena: cola fina que se ensancha hacia una punta triangular sólida, igual en pantalla y en el PNG.
 - Probar primero cómo se pinta texto en el PNG, antes de armar la barra.
 
