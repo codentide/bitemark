@@ -1,0 +1,88 @@
+namespace bloody_cap.app
+
+/// Adapts `on` to the returning shape that `Scene.input_with` expects.
+priv fn on_step(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    on(mut s, move msg, mut cmds)
+    cmds
+}
+
+priv fn source() -> image.Image {
+    image.Image { w: 40, h: 30, pixels: Vec.filled(40 * 30 * 4, 255) }
+}
+
+priv fn pending(request: Request) -> State {
+    State { line: bloody_cap.core.Line { from: bloody_cap.core.Point { x: 2, y: 10 }, to: bloody_cap.core.Point { x: 30, y: 20 } }, request: request }
+}
+
+test "dragging with the mouse over the capture draws an arrow in image pixels" {
+    let text = ui.OutlineText {}
+    let sh = ui.Window.headless(.Dark)
+    let state = State { w: 400.0, h: 200.0, scale: 0.5, status: .Copied }
+    let w = ui.Scene.open<Msg>(64u64, 400.0, 260.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(state, mut sh, text, draw)
+    w.input_with(mut state, .Down { x: 50.0, y: 40.0 }, draw, on_step)
+    w.input_with(mut state, .Move { x: 150.0, y: 90.0 }, draw, on_step)
+    w.input_with(mut state, .Up { x: 150.0, y: 90.0 }, draw, on_step)
+    assert state.line == bloody_cap.core.Line { from: bloody_cap.core.Point { x: 100, y: 80 }, to: bloody_cap.core.Point { x: 300, y: 180 } }
+    assert state.status == .None
+}
+
+test "a drag that ends where it began leaves no arrow" {
+    let text = ui.OutlineText {}
+    let sh = ui.Window.headless(.Dark)
+    let state = State { w: 400.0, h: 200.0, scale: 0.5 }
+    let w = ui.Scene.open<Msg>(64u64, 400.0, 260.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(state, mut sh, text, draw)
+    w.input_with(mut state, .Down { x: 50.0, y: 40.0 }, draw, on_step)
+    w.input_with(mut state, .Move { x: 150.0, y: 90.0 }, draw, on_step)
+    w.input_with(mut state, .Move { x: 50.0, y: 40.0 }, draw, on_step)
+    w.input_with(mut state, .Up { x: 50.0, y: 40.0 }, draw, on_step)
+    assert state.line.from == state.line.to
+    assert document(state).annotations.is_empty()
+}
+
+test "only Spanish tags give Spanish" {
+    assert lang_of("es") == .Es
+    assert lang_of("es-CO") == .Es
+    assert lang_of("es_MX") == .Es
+    assert lang_of("en-US") == .En
+    assert lang_of("est") == .En
+    assert lang_of("") == .En
+}
+
+test "copy puts a PNG of the source size on the clipboard" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let state = pending(.Copy)
+        perform(mut state, source())
+        assert state.status == .Copied
+        assert state.request == .None
+        let history = ui.desktop.MemoryDesktopCtrl.clipboard_png_history()
+        assert history.len() == 1
+        let back = image.decode(history[0].view_of(), image.Caps.default())?
+        assert back.w == 40 && back.h == 30
+    }
+}
+
+test "a clipboard error is shown as a status" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "pasteboard busy" }))
+        let state = pending(.Copy)
+        perform(mut state, source())
+        assert state.status == .CopyFailed
+        assert state.request == .None
+    }
+}
+
+test "save writes a PNG of the source size" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let state = pending(.Save)
+        perform(mut state, source())
+        assert state.status == .Saved
+        assert state.request == .None
+        assert std.sys.Fs.exists("annotated.png")?
+        let back = image.decode(std.sys.Fs.read("annotated.png")?, image.Caps.default())?
+        assert back.w == 40 && back.h == 30
+    }
+}

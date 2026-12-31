@@ -1,0 +1,78 @@
+namespace bloody_cap.app
+
+const MAX_W: f32 = 1100.0
+const MAX_H: f32 = 680.0
+const MIN_W: f32 = 320.0
+const ROW_H: f32 = 48.0
+const OUT: str = "annotated.png"
+
+priv fn document(s: State) -> bloody_cap.core.Document {
+    let doc = bloody_cap.core.Document {}
+    if s.line.from != s.line.to {
+        doc.annotations.push(bloody_cap.core.Annotation.Arrow { line: s.line, width: arrow_width(s) })
+    }
+    doc
+}
+
+priv fn copy(s: State, source: image.Image) -> Status needs { ui.desktop.Host } {
+    try {
+        let png = bloody_cap.core.export_png(source, document(s))?
+        bloody_cap.platform.copy_png(png.view_of())?
+        Status.Copied
+    } catch {
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Status.CopyFailed,
+        bloody_cap.platform.Error.Unsupported | bloody_cap.platform.Error.Failed { .. } => Status.CopyFailed,
+    }
+}
+
+priv fn save(s: State, source: image.Image) -> Status needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.write(OUT, bloody_cap.core.export_png(source, document(s))?)?
+        Status.Saved
+    } catch {
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Status.SaveFailed,
+        std.sys.IoError { .. } => Status.SaveFailed,
+    }
+}
+
+/// Does the pending request, if any, and records how it went.
+pub fn perform(mut s: State, source: image.Image) needs { std.sys.Fs, ui.desktop.Host } {
+    match s.request {
+        .None => {}
+        .Copy => s.status = copy(s, source),
+        .Save => s.status = save(s, source),
+    }
+    s.request = .None
+}
+
+/// Shows the editor over `source` until the user closes it.
+pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host, ui.WindowHost } {
+    let fit_w = MAX_W / source.w.to_f32()
+    let fit_h = MAX_H / source.h.to_f32()
+    let fit = if fit_w < fit_h { fit_w } else { fit_h }
+    // Captures are 2x on high density screens, so never show them above half size.
+    let scale = if fit < 0.5 { fit } else { 0.5 }
+    let state = State { w: source.w.to_f32() * scale, h: source.h.to_f32() * scale, scale: scale, lang: lang }
+
+    let runner = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer runner.close()
+    let uploaded = false
+    loop {
+        let running = runner.next(
+            mut state,
+            { s, shell => shell.window(ui.app.MAIN, "Bloody Cap", if s.w > MIN_W { s.w } else { MIN_W }, s.h + ROW_H) },
+            { _, s, v => draw(s, mut v) },
+            on,
+        )
+        if !running { break }
+        if !uploaded {
+            let _ = runner.with_window(ui.app.MAIN) { win => state.image = win.upload_image(source.pixels.view_of(), source.w.to_u64(), source.h.to_u64()) }
+            runner.invalidate_all()
+            uploaded = true
+        }
+        if state.request != .None {
+            perform(mut state, source)
+            runner.invalidate_all()
+        }
+    }
+}

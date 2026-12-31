@@ -1,0 +1,77 @@
+namespace bloody_cap.app
+
+@derive(Copy, Eq) pub enum Msg { Drag(bloody_cap.core.Line), Copy, Save }
+
+/// What the user asked for and the run loop has not done yet.
+@derive(Copy, Eq) pub enum Request { None, Copy, Save }
+
+@derive(Copy, Eq) pub enum Status { None, Copied, Saved, CopyFailed, SaveFailed }
+
+/// UI state. The arrow is in image pixel coordinates, so export needs no conversion.
+/// A line of zero length means there is no arrow.
+@derive(Copy) pub struct State {
+    pub image: ui.ImageId = ui.ImageId { raw: 0 },
+    pub w: f32 = 0.0,
+    pub h: f32 = 0.0,
+    pub scale: f32 = 1.0,
+    pub lang: Lang = .En,
+    pub line: bloody_cap.core.Line = bloody_cap.core.Line {},
+    pub request: Request = .None,
+    pub status: Status = .None,
+}
+
+/// Stroke width in image pixels.
+priv fn arrow_width(s: State) -> i64 { (5.0 / s.scale).to_i64() }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let text = strings(s.lang)
+    v.col("root", ui.Box { gap: 8.0 }) { mut v =>
+        v.stack("shot", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            let size = ui.Size { w: s.w, h: s.h }
+            v.image("image", size, s.image)
+            v.canvas_static("ink", size) { c =>
+                if s.line.from != s.line.to {
+                    let style = ui.canvas.StrokeStyle { width: 5.0, ink: ui.Color.srgb(255, 45, 85, 1.0) }
+                    let parts = bloody_cap.core.arrow_strokes(s.line, arrow_width(s))
+                    stroke(mut c, parts.shaft, s.scale, style)
+                    stroke(mut c, parts.left, s.scale, style)
+                    stroke(mut c, parts.right, s.scale, style)
+                }
+            }
+            v.on_drag { ev =>
+                let from = bloody_cap.core.Point { x: ((ev.start_x - ev.rect.x) / s.scale).to_i64(), y: ((ev.start_y - ev.rect.y) / s.scale).to_i64() }
+                let to = bloody_cap.core.Point { x: ((ev.x - ev.rect.x) / s.scale).to_i64(), y: ((ev.y - ev.rect.y) / s.scale).to_i64() }
+                .Some(Msg.Drag(bloody_cap.core.Line { from: from, to: to }))
+            }
+        }
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            v.button("copy", text.copy.clone(), Msg.Copy)
+            v.button("save", text.save.clone(), Msg.Save)
+            let status = match s.status {
+                .None => "",
+                .Copied => text.copied.clone(),
+                .Saved => text.saved.clone(),
+                .CopyFailed => text.copy_failed.clone(),
+                .SaveFailed => text.save_failed.clone(),
+            }
+            v.text("status", status, ui.StyleId.none())
+        }
+    }
+}
+
+priv fn stroke(mut c: ui.canvas.Ctx, line: bloody_cap.core.Line, scale: f32, style: ui.canvas.StrokeStyle) {
+    let from = ui.canvas.Pt.new(line.from.x.to_f32() * scale, line.from.y.to_f32() * scale)
+    let to = ui.canvas.Pt.new(line.to.x.to_f32() * scale, line.to.y.to_f32() * scale)
+    c.line(from, to, style)
+}
+
+pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Drag(line) => {
+            s.line = line
+            s.status = .None
+        }
+        Msg.Copy => s.request = .Copy,
+        Msg.Save => s.request = .Save,
+    }
+}

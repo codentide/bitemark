@@ -1,0 +1,38 @@
+namespace bloody_cap.app
+
+@derive(Copy, Eq) pub enum Lang { En, Es }
+
+/// Maps a language tag such as `es-CO` to a supported language.
+pub fn lang_of(locale: str) -> Lang {
+    if locale == "es" || locale.starts_with("es-") || locale.starts_with("es_") { .Es } else { .En }
+}
+
+pub struct Strings {
+    pub copy: str,
+    pub save: str,
+    pub copied: str,
+    pub saved: str,
+    pub copy_failed: str,
+    pub save_failed: str,
+}
+
+pub fn strings(lang: Lang) -> Strings {
+    match lang {
+        .En => Strings {
+            copy: "Copy",
+            save: "Save PNG",
+            copied: "Copied",
+            saved: "Saved as annotated.png",
+            copy_failed: "Could not copy",
+            save_failed: "Could not save",
+        },
+        .Es => Strings {
+            copy: "Copiar",
+            save: "Guardar PNG",
+            copied: "Copiado",
+            saved: "Guardado como annotated.png",
+            copy_failed: "No se pudo copiar",
+            save_failed: "No se pudo guardar",
+        },
+    }
+}
