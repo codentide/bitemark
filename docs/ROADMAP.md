@@ -73,6 +73,12 @@ Fuera: texto, cuadros, undo, pixelado y `.app`.
 
 Queda: se elige entre flecha, cuadro y texto, se ponen varias anotaciones y se deshace la última.
 
+Decidido por Marco al probar M0:
+
+- Flecha, cuadro y texto son modos que se activan, como en Shottr.
+- Empezar otra flecha no borra la anterior (en M0 la reemplaza).
+- La flecha se mejora visualmente. Falta definir cómo se ve y en qué hito.
+
 Se verifica:
 
 1. Los checks de M0 siguen en verde.
