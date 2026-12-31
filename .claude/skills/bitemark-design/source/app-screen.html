@@ -1,0 +1,66 @@
+@@title
+Bitemark: editor
+@@style
+body{min-height:100vh;display:grid;place-items:center;padding:32px 32px 88px}
+.app{width:min(1320px,100%);height:800px;display:grid;grid-template-rows:52px 1fr 32px}
+.bar{display:flex;align-items:center;gap:6px;padding:0 12px 0 16px;background:var(--surface1);border-bottom:1px solid var(--border)}
+.lights{display:flex;gap:8px;margin-right:20px}
+.tool{display:flex;align-items:center;gap:8px;height:52px;padding:0 12px;color:var(--text2);position:relative;font:var(--body-sm);text-transform:uppercase}
+.tool i{font-size:18px}
+.tool:hover{color:var(--text1)}
+.tool.on{color:var(--text1)}
+.tool.on::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:3px;background:var(--accent)}
+.tool.off{color:var(--text4)}
+.gap{flex:1}
+.mid{display:grid;grid-template-columns:1fr 288px;min-height:0}
+.desk{position:relative;display:grid;place-items:center;background-image:radial-gradient(var(--surface3) 1px,transparent 1px);background-size:16px 16px;overflow:hidden}
+.pic{position:relative;width:800px;height:560px;background:var(--background);border:1px solid var(--border-visible)}
+.pic svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.site{padding:28px 32px;display:grid;grid-template-columns:1fr 250px;gap:32px}
+.site h2{font:var(--heading);margin-bottom:20px}
+.line{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--border)}
+.fieldset{margin-top:20px;display:grid;gap:12px}
+.inp{height:38px;display:flex;align-items:center;padding:0 12px;border:1px solid var(--border-visible);background:var(--surface1)}
+.inp canvas{width:190px;height:20px}
+.sum{background:var(--surface2);padding:16px;align-self:start}
+.pay{margin-top:16px;height:40px;display:grid;place-items:center;background:var(--surface3);color:var(--text4)}
+.err{background:var(--error-bg);padding:10px 12px;margin-top:20px}
+.tag{position:absolute}
+.rail{border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.rail h3{font:var(--body-sm);text-transform:uppercase;color:var(--text2);padding:16px 16px 8px}
+.mk{display:grid;grid-template-columns:20px 1fr auto;gap:10px;align-items:center;padding:8px 16px;font:var(--body-sm);color:var(--text2)}
+.mk:hover{background:var(--surface1)}
+.mk.on{background:var(--surface2);color:var(--text1);box-shadow:inset 3px 0 var(--accent)}
+.mk i{font-size:16px}
+.props{margin-top:auto;border-top:1px solid var(--border);padding-bottom:16px}
+.pr{display:flex;justify-content:space-between;align-items:center;padding:6px 16px;font:var(--body-sm)}
+.sw{width:36px;height:18px;border:1px solid var(--border-visible);padding:2px;display:flex}
+.sw i{width:15px;background:var(--text3)}
+.sw.on{border-color:var(--accent-action);justify-content:flex-end}
+.sw.on i{background:var(--accent-action)}
+.chips{display:flex;gap:6px}
+.chips i{width:20px;height:20px;border:1px solid var(--border-visible)}
+.chips i.on{outline:2px solid var(--accent-action);outline-offset:1px}
+.stat{display:flex;align-items:center;gap:20px;padding:0 16px;border-top:1px solid var(--border);background:var(--surface1);color:var(--text3);font:var(--caption)}
+@@body
+<div class="window app">
+<div class="bar"><span class="lights"><i class="light"></i><i class="light"></i><i class="light"></i></span>
+<button class="tool on"><i class="ph-bold ph-arrow-up-right"></i>Arrow</button><button class="tool"><i class="ph-bold ph-rectangle"></i>Box</button><button class="tool"><i class="ph-bold ph-text-t"></i>Text</button><button class="tool"><i class="ph-bold ph-crop"></i>Crop</button><button class="tool"><i class="ph-bold ph-checkerboard"></i>Pixelate</button>
+<span class="gap"></span><button class="tool"><i class="ph-bold ph-arrow-u-up-left"></i>Undo</button><button class="tool off"><i class="ph-bold ph-arrow-u-up-right"></i></button><button class="btn btn--sm">Save PNG</button><button class="btn btn--primary btn--sm">Copy</button></div>
+<div class="mid"><div class="desk"><div class="pic">
+<div class="site sm"><div><h2>Checkout</h2>
+<div class="line"><span>Day pass, North gym</span><span>45,000</span></div><div class="line"><span>Towel</span><span>6,000</span></div><div class="line"><span>Locker</span><span>4,000</span></div><div class="line t3"><span>Discount TUESDAY</span><span class="green">-11,000</span></div>
+<div class="fieldset"><span class="t3">Email</span><div class="inp"><canvas id="px"></canvas></div><span class="t3">Card</span><div class="inp"><span class="t2">•••• •••• •••• 4242</span></div></div>
+<p class="err red">Something went wrong. Try again.</p></div>
+<div class="sum"><p class="t3">Total</p><p style="font:var(--heading)">55,000</p><p class="t3" style="margin-top:12px">expected 44,000</p><div class="pay">Pay</div><p class="cap t4" style="margin-top:12px">request 7f3a-19c2</p></div></div>
+<svg viewBox="0 0 800 560"><rect x="22" y="198" width="474" height="42" fill="none" stroke="var(--accent)" stroke-width="4"/><polygon points="@ARROW 738,260,667,121,10@" fill="var(--accent)"/></svg>
+<span class="ink tag" style="left:566px;top:268px">discount not applied</span><span class="ink tag" style="left:330px;top:486px">no error code</span>
+
+</div></div>
+<aside class="rail"><h3>Marks</h3>
+<div class="mk"><i class="ph-bold ph-rectangle"></i><span>discount row</span><span class="t4">1</span></div><div class="mk"><i class="ph-bold ph-checkerboard"></i><span>email</span><span class="t4">2</span></div><div class="mk"><i class="ph-bold ph-text-t"></i><span>no error code</span><span class="t4">3</span></div><div class="mk"><i class="ph-bold ph-text-t"></i><span>discount not applied</span><span class="t4">4</span></div><div class="mk on"><i class="ph-bold ph-arrow-up-right"></i><span>to the total</span><span class="t3">5</span></div>
+<div class="props"><h3>Export</h3><div class="pr"><span class="t2">Size</span><span>1600 × 1120</span></div><div class="pr"><span class="t2">Backdrop</span><span class="chips"><i style="background:var(--background)"></i><i class="on" style="background:var(--accent)"></i><i style="background:var(--p-paper)"></i></span></div><div class="pr"><span class="t2">Shadow</span><span class="sw on"><i></i></span></div><div class="pr"><span class="t2">Round corners</span><span class="sw"><i></i></span></div></div></aside></div>
+<div class="stat"><span>checkout-error.png</span><span>100%</span><span class="gold">not saved</span><span class="gap"></span><span>undo <span class="kbd">⌘Z</span></span><span>copy <span class="kbd">⌘C</span></span></div>
+</div>
+@@script
+pixelate('#px',10);

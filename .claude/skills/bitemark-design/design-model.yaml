@@ -1,0 +1,187 @@
+name: "Bitemark"
+philosophy: "A lab instrument with one red light. Strict mono grid, one red, no decoration on controls."
+primary_mode: "dark"
+brand_domain: "native desktop screenshot and annotation tool, open source"
+brand_type: "ui-rich"
+mono_for_code: true
+mono_for_metrics: true
+
+# Every value marked "measured" was sampled from the reference screenshot.
+primitives:
+  colors:
+    neutral:
+      50: "#F4F3F0"
+      100: "#EAE8E4"
+      200: "#E3E1DD"   # measured: light dots of the dithered art
+      300: "#D6D3CD"
+      400: "#A3A3A3"   # measured: secondary text
+      500: "#7F7F7F"   # derived: lightest step that keeps 4.5:1 for small text
+      600: "#646464"   # measured: muted text (3.3:1, disabled and decoration only)
+      700: "#3A3733"
+      800: "#23211E"   # measured: window border
+      850: "#1D1B19"
+      900: "#161514"   # measured: panels
+      950: "#0D0D0D"   # measured: page background
+    white: { 0: "#FFFFFF" }   # measured: primary text
+    brand:
+      50: "#FDEEF0"
+      100: "#FCD9DD"
+      200: "#F9B0B9"
+      300: "#F47A8A"
+      400: "#EE455B"   # measured: links and warnings in running text
+      500: "#DC223C"   # measured: ink labels, active underline
+      600: "#BE1A32"
+      700: "#8F1426"
+      800: "#5A1019"
+      900: "#2C1013"   # measured: removed-line background
+      950: "#1D0B0D"
+    green: { 50: "#E4ECDD", 500: "#8CB571", 700: "#4B7034", 900: "#20271B" }
+    amber: { 50: "#F0E9D6", 500: "#D1BD8D", 700: "#745C1C", 900: "#2A2418" }
+  spacing: [2, 4, 8, 16, 24, 32, 48, 64, 96]
+  radii: [0, 2, 6]
+
+tokens:
+  colors:
+    light:
+      background: "{neutral.50}"
+      surface1: "{neutral.100}"
+      surface2: "{neutral.200}"
+      surface3: "{neutral.300}"
+      border: "{neutral.300}"
+      border_visible: "{neutral.400}"
+      text1: "{neutral.950}"
+      text2: "{neutral.700}"
+      text3: "{neutral.600}"
+      text4: "{neutral.500}"
+      accent: "{brand.500}"
+      accent_text: "{brand.600}"
+      accent_action: "{brand.400}"
+      accent_action_hover: "{brand.300}"
+      accent_subtle: "{brand.100}"
+      on_accent: "{neutral.950}"
+      success: "{green.700}"
+      warning: "{amber.700}"
+      error: "{brand.600}"
+      success_bg: "{green.50}"
+      warning_bg: "{amber.50}"
+      error_bg: "{brand.100}"
+    dark:
+      background: "{neutral.950}"
+      surface1: "{neutral.900}"
+      surface2: "{neutral.850}"
+      surface3: "{neutral.800}"
+      border: "{neutral.800}"
+      border_visible: "{neutral.700}"
+      text1: "{white.0}"
+      text2: "{neutral.400}"
+      text3: "{neutral.500}"
+      text4: "{neutral.600}"
+      accent: "{brand.500}"
+      accent_text: "{brand.400}"
+      accent_action: "{brand.400}"
+      accent_action_hover: "{brand.300}"
+      accent_subtle: "{brand.900}"
+      on_accent: "{neutral.950}"
+      success: "{green.500}"
+      warning: "{amber.500}"
+      error: "{brand.400}"
+      success_bg: "{green.900}"
+      warning_bg: "{amber.900}"
+      error_bg: "{brand.900}"
+
+  spacing: { 2xs: 2, xs: 4, sm: 8, md: 16, lg: 24, xl: 32, 2xl: 48, 3xl: 64, 4xl: 96 }
+
+  radii:
+    element: 0      # checkboxes, handles, tabs
+    control: 2      # buttons, panels
+    container: 6    # windows and dialogs only
+
+  typography:
+    display: { family: "JetBrains Mono", size: "72px", weight: 800, line_height: 1.0, letter_spacing: "-0.05em" }
+    heading: { family: "JetBrains Mono", size: "20px", weight: 500, line_height: 1.3, letter_spacing: "0" }
+    subheading: { family: "JetBrains Mono", size: "16px", weight: 700, line_height: 1.6, letter_spacing: "0" }
+    body: { family: "JetBrains Mono", size: "16px", weight: 400, line_height: 1.625, letter_spacing: "0" }
+    body_sm: { family: "JetBrains Mono", size: "14px", weight: 400, line_height: 1.6, letter_spacing: "0" }
+    caption: { family: "JetBrains Mono", size: "12px", weight: 400, line_height: 1.5, letter_spacing: "0" }
+    label: { family: "JetBrains Mono", size: "14px", weight: 700, line_height: 1.4, letter_spacing: "0" }
+    observed_style: "One monospaced family with a single-storey a and a descending f. Not identified. JetBrains Mono upright was compared and is not the same face."
+
+  elevation:
+    strategy: "flat, with one exception"
+    window: "0 24px 64px rgba(0, 0, 0, 0.45)"
+    window_light: "0 16px 40px rgba(13, 13, 13, 0.14)"
+
+  motion:
+    personality: "mechanical, stepped"
+    source: "derived: a still image shows no motion"
+    easing: "steps(3, end)"
+    duration_fast: "90ms"
+    duration_normal: "180ms"
+
+  hero_stage:
+    preset: null
+    observed_style:
+      description: "Near-black field with faint grain and a barely visible red haze. Subjects are one-bit dithered objects (moon, airlock, clock, blood) that sit in the dark with no frame."
+      where_used: ["feature demos"]
+    background:
+      medium: "noise"
+      color_mode: "monochrome"
+      saturation: "muted"
+      light_source: "top-l"
+      falloff: "soft"
+      vignette: "off"
+      texture: "grain"
+      motion: "static"
+      intensity: "subtle"
+      safe_zone: "edge-only"
+      color_palette: ["#0D0D0D", "#161514", "#DC223C", "#E3E1DD"]
+    hero:
+      subject: "composition"
+      form: "dithered window with a bite out of its corner, inside a capture selection"
+      placement: "right"
+      scale: "large"
+      tint: "accent"
+    relation: { type: "flat", bleed: 0 }
+    disclaimer: "The bitten window is original procedural art. The Blood logo, wordmark and illustrations are not used."
+
+  iconography:
+    observed_style:
+      description: "Very few icons: solid triangle markers, a diagonal arrow for external links, plus, minus and pause. Geometric, no decoration."
+      stroke_weight: "medium"
+      corner_treatment: "sharp"
+      fill_style: "mixed"
+      form_language: "geometric"
+      visual_density: "minimal"
+    fallback_kit:
+      name: "Phosphor Bold"
+      weight: "bold"
+      match_score: "high"
+      match_reasoning: "Chosen by the owner over Lucide and Material Symbols Sharp. Even, heavy strokes that match the bold mono text, drawn as filled shapes, and a checkerboard for pixelate. MIT license. Corners are slightly rounder than the labels."
+      cdn: "https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/bold/style.css"
+      icon_class_prefix: "ph-bold ph-"
+    disclaimer: "Fallback kit. The reference draws its own glyphs."
+
+components:
+  ink_label: { source: "observed idea, own shape", background: "{accent}", color: "{on_accent}", padding: "0 9px", height: "24px", radius: "0", edge: "smooth irregular cut: six points, corners off by up to 2.5px, four variants", weight: 700, case: "upper, or as typed inside code" }
+  annotation: { source: "derived", color: "{accent}", arrow: "seven points, symmetric; straight body 0.48w, head 2.6w long and 2w wide, base notched 0.42w", box: "4px stroke, square", justified_by: "It points at a detail, so it stays thin and exact. The body is close to the box stroke. Only the label has an irregular cut." }
+  tab: { source: "observed", active: "text1 with 3px accent line", inactive: "text2 with 1px border-visible underline", case: "upper", gap: "24px" }
+  panel: { source: "observed", background: "{surface1}", border: "none", padding: "16px 24px", radius: "{radii.control}" }
+  window: { source: "observed", background: "{background}", border: "1px solid {border}", radius: "{radii.container}", shadow: "{elevation.window}", titlebar: "40px, {surface1}" }
+  button_secondary: { source: "observed", background: "{surface1}", color: "{text1}", padding: "0 16px", height: "44px", radius: "{radii.control}", hover: "{surface3}" }
+  button_primary: { source: "derived", background: "{accent_action}", color: "{on_accent}", padding: "0 16px", height: "44px", radius: "{radii.control}", weight: 700, hover: "{accent_action_hover}", justified_by: "Reference has no filled button. Extends the ink label: near-black on red, using the brighter red so the text reaches 5.2:1." }
+  button_ghost: { source: "observed", color: "{accent_text}", background: "none", hover: "underline" }
+  timeline: { source: "observed", line: "2px {accent}", node: "10px disc", current: "16px disc" }
+  diff_row: { source: "observed", removed: "{error_bg}", added: "{success_bg}" }
+  instruction: { source: "observed", pattern: "text2 context, accent triangle, text1 action" }
+  input: { source: "derived", background: "{surface1}", border: "1px solid {border_visible}", focus: "1px {accent_action} border and a red system caret", error: "1px {error} border, {error_bg} fill, message below", height: "44px", radius: "{radii.control}", justified_by: "Same surface as the install box. Typing needs a clear state, not an effect." }
+  checkbox: { source: "derived", size: "16px", checked: "{accent_action} square with a near-black tick", justified_by: "Square like every handle. No radius on elements." }
+  switch: { source: "derived", form: "two-cell block, 36x18, square", justified_by: "Radii primitives stop at 6 and pills do not exist in the reference." }
+  slider: { source: "derived", form: "timeline line with a 16px disc", justified_by: "Reuses the observed timeline." }
+  dialog: { source: "derived", form: "window with title bar", justified_by: "The reference only raises windows." }
+  toast: { source: "derived", form: "panel with an ink label for the status", justified_by: "Status is always an ink label followed by a sentence." }
+
+app_screen:
+  archetype: "editor"
+  frame: "desktop"
+  frame_params: { title: "checkout-error.png" }
+  content_seed: "marking up a failed checkout to paste into a bug report"

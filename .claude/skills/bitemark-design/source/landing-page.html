@@ -1,0 +1,81 @@
+@@title
+Bitemark
+@@style
+.wrap{max-width:1160px;margin:0 auto;padding:0 40px}
+.top{display:flex;align-items:center;gap:32px;padding:32px 0}
+.brand{display:flex;align-items:center;gap:12px;font-weight:800;color:var(--text1);text-transform:uppercase;margin-right:auto}
+.mark{width:28px;height:28px;color:var(--accent)}
+.hero{position:relative;padding:72px 0 96px;min-height:640px}
+.hero h1{font:var(--display);letter-spacing:var(--tracking-display);text-transform:uppercase;color:var(--accent);margin-bottom:40px;width:max-content;max-width:100%;-webkit-mask:var(--slits) 0 0/100% 100% no-repeat;mask:var(--slits) 0 0/100% 100% no-repeat}
+.copy{position:relative;z-index:2;max-width:560px}
+.say{text-wrap:balance}
+.copy p{margin-bottom:24px}
+.acts{display:flex;gap:24px;align-items:center;margin-top:32px}
+.stage{position:absolute;right:-24px;top:24px;width:540px;height:560px}
+.stage canvas{width:100%;height:100%}
+.sel{position:absolute;left:60px;top:70px;width:420px;height:420px;border:1px dashed var(--text3)}
+.h{position:absolute;width:9px;height:9px;background:var(--text1)}
+.h1{left:-5px;top:-5px}.h2{right:-5px;top:-5px}.h3{left:-5px;bottom:-5px}.h4{right:-5px;bottom:-5px}
+.dim{position:absolute;right:0;bottom:-34px}
+.feat{display:grid;grid-template-columns:240px 1fr;gap:80px;padding:72px 0}
+.feat h2{font:var(--heading);text-transform:uppercase;margin-bottom:16px}
+.feat .tabs{margin-bottom:24px}
+.say{margin-bottom:32px}
+.shot{position:relative;height:330px;margin-bottom:24px}
+.shot svg{position:absolute;inset:0;width:100%;height:100%}
+.bars{display:flex;align-items:flex-end;gap:12px;height:180px;margin:46px 40px 0}
+.bars i{flex:1;background:var(--surface3)}
+.bars i.low{background:var(--text2)}
+.note{position:absolute;left:58%;top:84px}
+.pix{display:grid;grid-template-columns:1fr 1fr;gap:2px;margin-bottom:24px}
+.pix .panel{padding:20px 24px}
+.pix canvas{width:260px;height:26px;margin:2px 0}
+.stops{display:grid;grid-template-columns:repeat(4,1fr);margin-top:16px}
+.stops b{font-weight:500;display:block}
+.end{padding:112px 0;border-top:1px solid var(--border)}
+.end h2{font:var(--display);font-size:48px;letter-spacing:var(--tracking-display);text-transform:uppercase;margin-bottom:32px}
+.foot{display:flex;gap:32px;padding:32px 0 96px;color:var(--text3)}
+.foot a{color:var(--text3)}
+@media(max-width:900px){.wrap{padding:0 20px}.top a.nav{display:none}.hero h1{font-size:44px}.stage{position:relative;right:0;width:100%;height:420px}.sel{left:calc(50% - 150px);top:60px;width:300px;height:300px}.feat{grid-template-columns:minmax(0,1fr);gap:32px}.pix{grid-template-columns:1fr}.note{left:20px;top:52px}.stops{column-gap:8px;font:var(--caption)}.acts,.foot{flex-wrap:wrap}.end h2{font-size:32px}}
+@@body
+<div class="wrap">
+<header class="top"><a class="brand" href="#">@MARK@Bitemark</a><a class="nav t2" href="#">tools</a><a class="nav t2" href="#">changelog</a><a class="nav" href="#">GitHub ↗</a><a class="btn btn--primary btn--sm" href="#">Get it for macOS</a></header>
+<main>
+<section class="hero">
+<div class="copy">
+<h1>Leave<br>a bite<br>mark.</h1>
+<p>a <span class="ink">SCREENSHOT TOOL</span> for people who explain things with arrows. <span class="ink">OPEN SOURCE</span> and native, written in Blood. no account. no upload.</p>
+<p class="t3"><span class="red">early build.</span> macOS first. Windows and Linux are next.</p>
+<div class="acts"><a class="btn btn--primary" href="#"><i class="ph-bold ph-download-simple"></i>Get it for macOS</a><a class="btn btn--ghost" href="#">Read the source ↗</a></div>
+</div>
+<div class="stage"><canvas id="cap"></canvas><div class="sel"><i class="h h1"></i><i class="h h2"></i><i class="h h3"></i><i class="h h4"></i><span class="dim ink">840 × 840</span></div></div>
+</section>
+
+<section class="feat"><div><h2>Bite marks</h2><p class="t2">three marks, because a bug report needs three: an arrow, a box and a few words.</p></div>
+<div><div class="tabs"><button class="tab is-active">Arrow</button><button class="tab">Box</button><button class="tab">Text</button></div>
+<p class="say"><span class="t2">a chart that fell over on tuesday.</span> <span class="tri"></span>drag to point at it.</p>
+<div class="window shot"><div class="titlebar"><i class="light"></i><i class="light"></i><i class="light"></i><span class="name">orders-by-day.png</span></div>
+<div class="bars"><i style="height:62%"></i><i style="height:74%"></i><i style="height:70%"></i><i style="height:81%"></i><i class="low" style="height:12%"></i><i style="height:66%"></i><i style="height:78%"></i><i style="height:84%"></i><i style="height:90%"></i></div>
+<svg viewBox="0 0 840 330" preserveAspectRatio="xMidYMid slice"><polygon points="@ARROW 512,114,424,242,11@" fill="var(--accent)"/></svg>
+<span class="note ink">deploy went out here</span></div>
+<p class="sm t3">undo removes the last mark. your original image is never touched.</p></div></section>
+
+<section class="feat"><div><h2>Pixelate</h2><p class="t2">hide a key, a name or a card number before it leaves your machine.</p></div>
+<div><div class="tabs"><button class="tab is-active">Before and after</button></div>
+<p class="say"><span class="t2">the exported file does not keep the original pixels.</span> <span class="tri"></span>there is nothing to recover.</p>
+<div class="pix"><div class="panel"><p class="cap t3">on screen</p><p>key = <span class="gold">"bite_91f0_c4e7_test"</span></p></div><div class="panel"><p class="cap t3">in the PNG</p><canvas id="px"></canvas></div></div>
+<p><span class="ink">OVERWRITTEN</span> <span class="t2">1 region, 260 × 26 px</span></p></div></section>
+
+<section class="feat"><div><h2>Four steps</h2><p class="t2">the window opens with your capture and closes when you are done.</p></div>
+<div><div class="tabs"><button class="tab is-active">Hotkey</button><button class="tab">Command line</button></div>
+<p class="say"><span class="t2">from hotkey to clipboard.</span> <span class="tri"></span>your hands stay on the keyboard.</p>
+<div class="track" style="width:calc(75% + 8px)"><i class="node" style="left:5px"></i><i class="node" style="left:33.33%"></i><i class="node" style="left:66.66%"></i><i class="node node--now" style="left:calc(100% - 8px)"></i></div>
+<div class="stops sm"><p><b>press</b><span class="t3">the hotkey</span></p><p><b>select</b><span class="t3">an area</span></p><p><b>mark</b><span class="t3">what matters</span></p><p><b class="red">copy</b><span class="t3">paste anywhere</span></p></div></div></section>
+
+<section class="end"><h2>Show where it hurts.</h2><div class="acts"><a class="btn btn--primary" href="#"><i class="ph-bold ph-download-simple"></i>Get it for macOS</a><span class="t3">free. open source.</span></div></section>
+</main>
+<footer class="foot sm"><span>Bitemark</span><a href="#">changelog</a><a href="#">github</a><a href="#">roadmap</a><span>not affiliated with the Blood language</span></footer>
+</div>
+@@script
+draw('#cap',3,cap(.5,.5,.352,.006));
+pixelate('#px',13);
