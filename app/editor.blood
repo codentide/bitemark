@@ -1,24 +1,45 @@
 namespace bloody_cap.app
 
-@derive(Copy, Eq) pub enum Msg { Drag(bloody_cap.core.Line), Copy, Save }
+@derive(Copy, Eq) pub enum Tool { Arrow, Frame }
+
+/// `from` and `to` are where the drag started and where the pointer is, in image pixels.
+@derive(Copy, Eq) pub enum Msg {
+    Drag { kind: ui.DragKind, from: bloody_cap.core.Point, to: bloody_cap.core.Point },
+    Pick(Tool),
+    Undo,
+    Copy,
+    Save,
+}
 
 /// What the user asked for and the run loop has not done yet.
 @derive(Copy, Eq) pub enum Request { None, Copy, Save }
 
 @derive(Copy, Eq) pub enum Status { None, Copied, Saved, CopyFailed, SaveFailed }
 
-/// UI state. The arrow is in image pixel coordinates, so export needs no conversion.
-/// A line of zero length means there is no arrow.
-@derive(Copy) pub struct State {
+/// UI state. Annotations are in image pixel coordinates, so export needs no conversion.
+/// `w` and `h` are the size of the capture in points, and `win` the size of the window.
+pub struct State {
+    pub doc: bloody_cap.core.Document = bloody_cap.core.Document {},
+    /// The annotation being dragged, not yet part of the document.
+    pub draft: Option<bloody_cap.core.Annotation> = .None,
+    pub tool: Tool = .Arrow,
     pub image: ui.ImageId = ui.ImageId { raw: 0 },
+    pub checks: ui.ImageId = ui.ImageId { raw: 0 },
     pub w: f32 = 0.0,
     pub h: f32 = 0.0,
     pub scale: f32 = 1.0,
+    pub win: ui.Size = ui.Size { w: 0.0, h: 0.0 },
     pub lang: Lang = .En,
-    pub line: bloody_cap.core.Line = bloody_cap.core.Line {},
     pub request: Request = .None,
     pub status: Status = .None,
 }
+
+const BAR_H: f32 = 44.0
+/// The line that closes the bar, part of its height.
+const EDGE_H: f32 = 1.0
+/// Side of a square of the mat, and of the image that holds them.
+const CHECK: u64 = 8
+const TILE: u64 = 512
 
 /// How far the pointer must move, in window points, before a press counts as a drag.
 /// Below it the direction is mostly hand jitter, and the arrow head would spin.
@@ -30,51 +51,231 @@ priv fn is_drag(s: State, line: bloody_cap.core.Line) -> bool {
     dx * dx + dy * dy >= MIN_DRAG * MIN_DRAG
 }
 
-/// Stroke width in image pixels.
-priv fn arrow_width(s: State) -> i64 { (7.0 / s.scale).to_i64() }
+/// The annotation that a drag along `line` makes with the current tool.
+priv fn shape(s: State, line: bloody_cap.core.Line) -> bloody_cap.core.Annotation {
+    let points: f32 = if s.tool == .Arrow { 7.0 } else { 4.0 }
+    let rounded = (points / s.scale).round().to_i64()
+    let width = if rounded > 1 { rounded } else { 1 }
+    match s.tool {
+        .Arrow => bloody_cap.core.Annotation.Arrow { line: line, width: width },
+        .Frame => bloody_cap.core.Annotation.Frame { line: line, width: width },
+    }
+}
+
+priv fn mat_size(s: State) -> ui.Size {
+    ui.Size { w: s.win.w, h: if s.win.h > BAR_H { s.win.h - BAR_H } else { 0.0 } }
+}
+
+/// Where the capture starts inside the mat.
+pub fn mat_origin(s: State) -> ui.canvas.Pt {
+    let mat = mat_size(s)
+    let x = ((mat.w - s.w) / 2.0).floor()
+    let y = ((mat.h - s.h) / 2.0).floor()
+    ui.canvas.Pt.new(if x > 0.0 { x } else { 0.0 }, if y > 0.0 { y } else { 0.0 })
+}
+
+/// Stores the size of the window and lets the canvas grow over the mat around the capture.
+/// The room never shrinks: empty `doc.room` first when the scale changes.
+pub fn resize_window(mut s: State, win: ui.Size) {
+    s.win = win
+    let origin = mat_origin(s)
+    let ex = (origin.x / s.scale).floor().to_i64()
+    let ey = (origin.y / s.scale).floor().to_i64()
+    let wide = (s.w / s.scale).round().to_i64()
+    let high = (s.h / s.scale).round().to_i64()
+    s.doc.room = joined(s.doc.room, bloody_cap.core.Rect { x: -ex, y: -ey, w: wide + 2 * ex, h: high + 2 * ey })
+    s.doc.pad = (12.0 / s.scale).round().to_i64()
+}
+
+priv fn joined(old: bloody_cap.core.Rect, new: bloody_cap.core.Rect) -> bloody_cap.core.Rect {
+    if old.w <= 0 || old.h <= 0 { return new }
+    let x = std.num.min(old.x, new.x)
+    let y = std.num.min(old.y, new.y)
+    bloody_cap.core.Rect { x: x, y: y, w: std.num.max(old.x + old.w, new.x + new.w) - x, h: std.num.max(old.y + old.h, new.y + new.h) - y }
+}
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets {} })
+    v.col("root", ui.Box { w: .Fixed { pt: s.win.w }, h: .Fixed { pt: s.win.h }, style: root }) { mut v =>
+        v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, Msg.Undo)
+        bar(s, mut v)
+        let line = v.style(ui.Style { bg: .Some(gray(44)) })
+        v.rect("edge", ui.Box { w: .Fill, h: .Fixed { pt: EDGE_H }, style: line })
+        mat(s, mut v)
+    }
+}
+
+priv fn gray(level: u8) -> ui.Color { ui.Color.srgb(level, level, level, 1.0) }
+
+priv fn bar(s: State, mut v: ui.View<Msg>) {
     let text = strings(s.lang)
-    v.col("root", ui.Box { gap: 8.0 }) { mut v =>
-        v.stack("shot", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-            let size = ui.Size { w: s.w, h: s.h }
-            v.image("image", size, s.image)
-            v.canvas_static("ink", size) { c =>
-                if s.line.from != s.line.to {
-                    arrow(mut c, bloody_cap.core.arrow_outline(s.line, arrow_width(s)), s.scale)
-                }
-            }
-            v.on_drag { ev =>
-                let from = bloody_cap.core.Point { x: ((ev.start_x - ev.rect.x) / s.scale).to_i64(), y: ((ev.start_y - ev.rect.y) / s.scale).to_i64() }
-                let to = bloody_cap.core.Point { x: ((ev.x - ev.rect.x) / s.scale).to_i64(), y: ((ev.y - ev.rect.y) / s.scale).to_i64() }
-                .Some(Msg.Drag(bloody_cap.core.Line { from: from, to: to }))
-            }
+    // The left padding leaves room for the window buttons.
+    let box = ui.Box { h: .Fixed { pt: BAR_H - EDGE_H }, gap: 4.0, align: .Center, pad: ui.Insets { left: 84.0, top: EDGE_H, right: 10.0 } }
+    v.row("bar", box) { mut v =>
+        tool(mut v, "arrow", "arrow.up.right", text.arrow, s.tool == .Arrow, false, Msg.Pick(.Arrow))
+        tool(mut v, "frame", "rectangle", text.frame, s.tool == .Frame, false, Msg.Pick(.Frame))
+        let line = v.style(ui.Style { bg: .Some(gray(44)) })
+        v.rect("separator", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 }, style: line })
+        tool(mut v, "undo", "arrow.uturn.backward", text.undo, false, s.doc.annotations.is_empty(), Msg.Undo)
+        v.rect("gap", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
+        let status = match s.status {
+            .None => "",
+            .Copied => text.copied.clone(),
+            .Saved => text.saved.clone(),
+            .CopyFailed => text.copy_failed.clone(),
+            .SaveFailed => text.save_failed.clone(),
         }
-        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-            v.button("copy", text.copy.clone(), Msg.Copy)
-            v.button("save", text.save.clone(), Msg.Save)
-            let status = match s.status {
-                .None => "",
-                .Copied => text.copied.clone(),
-                .Saved => text.saved.clone(),
-                .CopyFailed => text.copy_failed.clone(),
-                .SaveFailed => text.save_failed.clone(),
-            }
-            v.text("status", status, ui.StyleId.none())
+        v.text("status", status, ui.StyleId.none())
+        v.button("copy", text.copy.clone(), Msg.Copy)
+        v.button("save", text.save.clone(), Msg.Save)
+    }
+}
+
+/// An icon button. `dimmed` is only a look: it still sends its message.
+priv fn tool(mut v: ui.View<Msg>, key: str, symbol: str, label: str, selected: bool, dimmed: bool, msg: Msg) {
+    let bg = if selected { gray(74) } else { ui.Color.clear() }
+    let hover = if selected { gray(74) } else { gray(38) }
+    let st = v.style(ui.Style { radius: 7.0, bg: .Some(bg), hover_bg: .Some(hover) })
+    let ink = v.style(ui.Style { opacity: if dimmed { 0.35 } else { 1.0 } })
+    v.stack(key, ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.button_box("hit", "", .Fixed { pt: 32.0 }, .Fixed { pt: 28.0 }, st, msg)
+        v.describe(if selected { ui.SELECTED } else { 0u8 }, label)
+        v.col("pad", ui.Box { pad: ui.Insets { left: 8.0, top: 6.0 } }) { mut v =>
+            v.icon_styled("icon", symbol, ui.Size { w: 16.0, h: 16.0 }, ui.IconSpec { weight: 1u8 }, ink)
         }
     }
 }
 
+priv fn mat(s: State, mut v: ui.View<Msg>) {
+    let size = mat_size(s)
+    let origin = mat_origin(s)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("mat", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: clip }) { mut v =>
+        checks(s, mut v, size)
+        canvas(s, mut v, origin, size)
+        v.col("shot", ui.Box { pad: ui.Insets { left: origin.x, top: origin.y } }) { mut v =>
+            v.image("image", ui.Size { w: s.w, h: s.h }, s.image)
+        }
+        for i in 0..s.doc.annotations.len() {
+            v.canvas_static("ink$i", size) { c => paint(mut c, s.doc.annotations[i], origin, s.scale) }
+        }
+        if s.draft is .Some(draft) {
+            v.canvas_static("draft", size) { c => paint(mut c, draft, origin, s.scale) }
+        }
+        v.rect("hit", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } })
+        let scale = s.scale
+        v.on_drag { ev =>
+            let from = to_image(ev.start_x - ev.rect.x, ev.start_y - ev.rect.y, size, origin, scale)
+            let to = to_image(ev.x - ev.rect.x, ev.y - ev.rect.y, size, origin, scale)
+            .Some(Msg.Drag { kind: ev.kind, from: from, to: to })
+        }
+    }
+}
+
+/// A point of the mat, kept inside it, in image pixels.
+priv fn to_image(x: f32, y: f32, size: ui.Size, origin: ui.canvas.Pt, scale: f32) -> bloody_cap.core.Point {
+    let inside_x = std.num.clamp(x, 0.0, size.w)
+    let inside_y = std.num.clamp(y, 0.0, size.h)
+    bloody_cap.core.Point { x: ((inside_x - origin.x) / scale).floor().to_i64(), y: ((inside_y - origin.y) / scale).floor().to_i64() }
+}
+
+priv fn checks(s: State, mut v: ui.View<Msg>, size: ui.Size) {
+    let side = TILE.to_f32()
+    let columns = (size.w / side).ceil().to_u64()
+    let rows = (size.h / side).ceil().to_u64()
+    for i in 0..columns * rows {
+        let pad = ui.Insets { left: (i % columns).to_f32() * side, top: (i / columns).to_f32() * side }
+        v.col_at("checks", i, ui.Box { pad: pad }) { mut v =>
+            v.image("image", ui.Size { w: side, h: side }, s.checks)
+        }
+    }
+}
+
+/// Straight RGBA pixels of the checkered image.
+priv fn check_pixels() -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(TILE * TILE * 4, 255)
+    for y in 0..TILE {
+        for x in 0..TILE {
+            let level: u8 = if (x / CHECK + y / CHECK) % 2 == 0 { 51 } else { 40 }
+            let at = (y * TILE + x) * 4
+            out[at] = level
+            out[at + 1] = level
+            out[at + 2] = level
+        }
+    }
+    out
+}
+
+/// A copy of an annotation, which is not `Copy` because of its text.
+priv fn copy_of(a: bloody_cap.core.Annotation) -> bloody_cap.core.Annotation {
+    match a {
+        .Arrow { line, width } => bloody_cap.core.Annotation.Arrow { line: line, width: width },
+        .Frame { line, width } => bloody_cap.core.Annotation.Frame { line: line, width: width },
+        .Text { at, text, px, w, h } => bloody_cap.core.Annotation.Text { at: at, text: text.clone(), px: px, w: w, h: h },
+    }
+}
+
+/// The canvas with the draft in it, in image pixels.
+priv fn live_canvas(s: State) -> bloody_cap.core.Rect {
+    let wide = (s.w / s.scale).round().to_u64().to_u32()
+    let high = (s.h / s.scale).round().to_u64().to_u32()
+    let done = bloody_cap.core.canvas_of(wide, high, s.doc)
+    let .Some(draft) = s.draft else { return done }
+    let only = bloody_cap.core.Document { room: s.doc.room, pad: s.doc.pad }
+    only.add(copy_of(draft))
+    // Each side grows on its own, so both canvases together are the canvas of all of it.
+    joined(done, bloody_cap.core.canvas_of(wide, high, only))
+}
+
+/// The backdrop of what the export will have around the capture, if anything.
+priv fn canvas(s: State, mut v: ui.View<Msg>, origin: ui.canvas.Pt, size: ui.Size) {
+    let area = live_canvas(s)
+    if area.w <= (s.w / s.scale).round().to_i64() && area.h <= (s.h / s.scale).round().to_i64() { return }
+    let left = std.num.max(origin.x + area.x.to_f32() * s.scale, 0.0)
+    let top = std.num.max(origin.y + area.y.to_f32() * s.scale, 0.0)
+    let right = std.num.min(origin.x + (area.x + area.w).to_f32() * s.scale, size.w)
+    let bottom = std.num.min(origin.y + (area.y + area.h).to_f32() * s.scale, size.h)
+    let fill = v.style(ui.Style { bg: .Some(ui.Color.srgb(28, 28, 30, 1.0)) })
+    v.col("canvas", ui.Box { pad: ui.Insets { left: left, top: top } }) { mut v =>
+        v.rect("fill", ui.Box { w: .Fixed { pt: right - left }, h: .Fixed { pt: bottom - top }, style: fill })
+    }
+}
+
+priv fn paint(mut c: ui.canvas.Ctx, a: bloody_cap.core.Annotation, origin: ui.canvas.Pt, scale: f32) {
+    match a {
+        .Arrow { line, width } => arrow(mut c, bloody_cap.core.arrow_outline(line, width), origin, scale),
+        .Frame { line, width } => {
+            for side in bloody_cap.core.frame_sides(line, width) {
+                fill(mut c, side, origin, scale)
+            }
+        }
+        .Text { .. } => {}
+    }
+}
+
+priv fn fill(mut c: ui.canvas.Ctx, r: bloody_cap.core.Rect, origin: ui.canvas.Pt, scale: f32) {
+    let left = origin.x + r.x.to_f32() * scale
+    let top = origin.y + r.y.to_f32() * scale
+    let right = origin.x + (r.x + r.w).to_f32() * scale
+    let bottom = origin.y + (r.y + r.h).to_f32() * scale
+    let a = ui.canvas.Pt.new(left, top)
+    let b = ui.canvas.Pt.new(right, top)
+    let p = ui.canvas.Pt.new(right, bottom)
+    let d = ui.canvas.Pt.new(left, bottom)
+    tri(mut c, a, b, p, ui.engine.TRI_SHARP_CA)
+    tri(mut c, a, p, d, ui.engine.TRI_SHARP_AB)
+}
+
 /// Fills an arrow outline with five triangles. Each one smooths only its edges on the outline,
 /// so no seam shows where two of them meet.
-priv fn arrow(mut c: ui.canvas.Ctx, outline: [bloody_cap.core.Vertex; 7], scale: f32) {
-    let t1 = point(outline[0], scale)
-    let n1 = point(outline[1], scale)
-    let b1 = point(outline[2], scale)
-    let tip = point(outline[3], scale)
-    let b2 = point(outline[4], scale)
-    let n2 = point(outline[5], scale)
-    let t2 = point(outline[6], scale)
+priv fn arrow(mut c: ui.canvas.Ctx, outline: [bloody_cap.core.Vertex; 7], origin: ui.canvas.Pt, scale: f32) {
+    let t1 = point(outline[0], origin, scale)
+    let n1 = point(outline[1], origin, scale)
+    let b1 = point(outline[2], origin, scale)
+    let tip = point(outline[3], origin, scale)
+    let b2 = point(outline[4], origin, scale)
+    let n2 = point(outline[5], origin, scale)
+    let t2 = point(outline[6], origin, scale)
     tri(mut c, t1, n1, n2, ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA)
     tri(mut c, t1, n2, t2, ui.engine.TRI_SHARP_AB)
     tri(mut c, n1, tip, n2, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA)
@@ -82,8 +283,8 @@ priv fn arrow(mut c: ui.canvas.Ctx, outline: [bloody_cap.core.Vertex; 7], scale:
     tri(mut c, n2, tip, b2, ui.engine.TRI_SHARP_AB)
 }
 
-priv fn point(v: bloody_cap.core.Vertex, scale: f32) -> ui.canvas.Pt {
-    ui.canvas.Pt.new(v.x.to_f32() * scale, v.y.to_f32() * scale)
+priv fn point(v: bloody_cap.core.Vertex, origin: ui.canvas.Pt, scale: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(origin.x + v.x.to_f32() * scale, origin.y + v.y.to_f32() * scale)
 }
 
 priv fn tri(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas.Pt, sharp: u32) {
@@ -93,18 +294,22 @@ priv fn tri(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas
 
 pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     match move msg {
-        Msg.Drag(line) => {
-            if is_drag(s, line) {
-                s.line = line
-                s.status = .None
-            } else if s.line.from == line.from {
-                // The same drag came back to its start: that takes the arrow back.
-                s.line = bloody_cap.core.Line {}
-                s.status = .None
-            }
-            // Any other short press is a click, and leaves the current arrow alone.
+        Msg.Drag { kind, from, to } => drag(mut s, kind, bloody_cap.core.Line { from: from, to: to }),
+        Msg.Pick(tool) => s.tool = tool,
+        Msg.Undo => {
+            if s.doc.undo() { s.status = .None }
         }
         Msg.Copy => s.request = .Copy,
         Msg.Save => s.request = .Save,
+    }
+}
+
+priv fn drag(mut s: State, kind: ui.DragKind, line: bloody_cap.core.Line) {
+    let next: Option<bloody_cap.core.Annotation> = if kind != .Cancel && is_drag(s, line) { .Some(shape(s, line)) } else { .None }
+    // A click, which never had a draft, keeps the status.
+    if next.is_some() || s.draft.is_some() { s.status = .None }
+    s.draft = move next
+    if kind == .End {
+        if std.mem.replace(mut s.draft, .None) is .Some(done) { s.doc.add(move done) }
     }
 }

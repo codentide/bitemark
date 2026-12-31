@@ -2,21 +2,13 @@ namespace bloody_cap.app
 
 const MAX_W: f32 = 1100.0
 const MAX_H: f32 = 680.0
-const MIN_W: f32 = 320.0
-const ROW_H: f32 = 48.0
+const MIN_W: f32 = 680.0
+const MIN_H: f32 = 420.0
 const OUT: str = "annotated.png"
-
-priv fn document(s: State) -> bloody_cap.core.Document {
-    let doc = bloody_cap.core.Document {}
-    if s.line.from != s.line.to {
-        doc.add(bloody_cap.core.Annotation.Arrow { line: s.line, width: arrow_width(s) })
-    }
-    doc
-}
 
 priv fn copy(s: State, source: image.Image, font: [u8]) -> Status needs { ui.desktop.Host } {
     try {
-        let png = bloody_cap.core.export_png(source, document(s), font)?
+        let png = bloody_cap.core.export_png(source, s.doc, font)?
         bloody_cap.platform.copy_png(png.view_of())?
         Status.Copied
     } catch {
@@ -29,7 +21,7 @@ priv fn copy(s: State, source: image.Image, font: [u8]) -> Status needs { ui.des
 
 priv fn save(s: State, source: image.Image, font: [u8]) -> Status needs { std.sys.Fs } {
     try {
-        std.sys.Fs.write(OUT, bloody_cap.core.export_png(source, document(s), font)?)?
+        std.sys.Fs.write(OUT, bloody_cap.core.export_png(source, s.doc, font)?)?
         Status.Saved
     } catch {
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Status.SaveFailed,
@@ -59,21 +51,28 @@ priv fn view_scale(w: u32, h: u32, density: f32) -> f32 {
     if fit < full { fit } else { full }
 }
 
-priv fn resize(mut s: State, source: image.Image, density: f32) {
-    s.scale = view_scale(source.w, source.h, density)
-    s.w = source.w.to_f32() * s.scale
-    s.h = source.h.to_f32() * s.scale
+/// Sizes the capture and the window for a screen with `density` pixels per point.
+priv fn fit(mut s: State, w: u32, h: u32, density: f32) {
+    let scale = view_scale(w, h, density)
+    // The room is in image pixels of the old scale, so it starts over.
+    if scale != s.scale { s.doc.room = bloody_cap.core.Rect {} }
+    s.scale = scale
+    s.w = w.to_f32() * scale
+    s.h = h.to_f32() * scale
+    resize_window(mut s, window_size(s))
 }
 
+/// The size the window opens with, which is also its minimum.
 priv fn window_size(s: State) -> ui.Size {
-    ui.Size { w: if s.w > MIN_W { s.w } else { MIN_W }, h: s.h + ROW_H }
+    let tall = s.h + BAR_H
+    ui.Size { w: if s.w > MIN_W { s.w } else { MIN_W }, h: if tall > MIN_H { tall } else { MIN_H } }
 }
 
 /// Shows the editor over `source` until the user closes it.
 pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host, ui.WindowHost } {
     // The density of the screen is only known once the window is open: start as if it were 2x.
     let state = State { lang: lang }
-    resize(mut state, source, 2.0)
+    fit(mut state, source.w, source.h, 2.0)
     // Without a font the editor still opens: only what has a text fails to export.
     let font = bloody_cap.platform.font() catch {
         bloody_cap.platform.Error.Unsupported | bloody_cap.platform.Error.Failed { .. } => bloody_cap.platform.Font {},
@@ -87,18 +86,21 @@ pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host,
             mut state,
             { s, shell =>
                 let size = window_size(s)
-                shell.window(ui.app.MAIN, "Bloody Cap", size.w, size.h)
+                let spec = ui.app.WindowSpec { kind: .Standard { initial_size: size, min: .Some(size) }, capacity: 1024 }
+                shell.window_with(ui.app.MAIN, "Bloody Cap", spec)
             },
             { _, s, v => draw(s, mut v) },
             on,
         )
         if !running { break }
         if !uploaded {
+            let checks = check_pixels()
             let _ = runner.with_window(ui.app.MAIN) { win =>
                 state.image = win.upload_image(source.pixels.view_of(), source.w.to_u64(), source.h.to_u64())
+                state.checks = win.upload_image(checks.view_of(), TILE, TILE)
                 if win.window_display() is .Some(display) {
                     if display.scale > 0.0 && display.scale != 2.0 {
-                        resize(mut state, source, display.scale)
+                        fit(mut state, source.w, source.h, display.scale)
                         let size = window_size(state)
                         win.set_logical_size(size.w.to_u32(), size.h.to_u32())
                     }
@@ -106,6 +108,12 @@ pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host,
             }
             runner.invalidate_all()
             uploaded = true
+        }
+        if runner.window(ui.app.MAIN) is .Some(info) {
+            if info.w != state.win.w || info.h != state.win.h {
+                resize_window(mut state, ui.Size { w: info.w, h: info.h })
+                runner.invalidate_all()
+            }
         }
         if state.request != .None {
             perform(mut state, source, font.bytes.view_of())
