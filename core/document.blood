@@ -1,0 +1,40 @@
+namespace bloody_cap.core
+
+/// A point in image pixel coordinates.
+@derive(Copy, Eq) pub struct Point { pub x: i64 = 0, pub y: i64 = 0 }
+
+@derive(Copy, Eq) pub struct Line { pub from: Point = Point {}, pub to: Point = Point {} }
+
+/// `width` is the stroke width in image pixels.
+@derive(Copy, Eq) pub enum Annotation { Arrow { line: Line, width: i64 } }
+
+pub struct Document { pub annotations: Vec<Annotation> = [] }
+
+/// The three strokes of an arrow: the shaft and both sides of the head.
+pub struct Strokes { pub shaft: Line, pub left: Line, pub right: Line }
+
+/// Head sides are the reversed shaft rotated about 30 degrees, using
+/// integer factors: cos 30 = 866/1000 and sin 30 = 500/1000.
+pub fn arrow_strokes(line: Line, width: i64) -> Strokes {
+    let head = width * 24 / 5
+    let dx = line.from.x - line.to.x
+    let dy = line.from.y - line.to.y
+    let len = isqrt(dx * dx + dy * dy)
+    if len == 0 { return Strokes { shaft: line, left: line, right: line } }
+    let hx = dx * head / len
+    let hy = dy * head / len
+    let left = Point { x: line.to.x + (hx * 866 - hy * 500) / 1000, y: line.to.y + (hx * 500 + hy * 866) / 1000 }
+    let right = Point { x: line.to.x + (hx * 866 + hy * 500) / 1000, y: line.to.y + (hy * 866 - hx * 500) / 1000 }
+    Strokes { shaft: line, left: Line { from: line.to, to: left }, right: Line { from: line.to, to: right } }
+}
+
+priv fn isqrt(n: i64) -> i64 {
+    if n < 2 { return n }
+    let x: i64 = n
+    let next: i64 = (x + 1) / 2
+    while next < x {
+        x = next
+        next = (x + n / x) / 2
+    }
+    x
+}

@@ -1,0 +1,148 @@
+namespace bloody_cap.core
+
+priv fn solid(w: u32, h: u32, value: u8) -> image.Image {
+    image.Image { w: w, h: h, pixels: Vec.filled((w * h * 4).to_u64(), value) }
+}
+
+priv fn one_arrow(from: Point, to: Point, width: i64) -> Document {
+    Document { annotations: [Annotation.Arrow { line: Line { from: from, to: to }, width: width }] }
+}
+
+priv fn red_at(img: image.Image, x: u64, y: u64) -> bool {
+    let at = (y * img.w.to_u64() + x) * 4
+    img.pixels[at] == 255 && img.pixels[at + 1] == 45 && img.pixels[at + 2] == 85 && img.pixels[at + 3] == 255
+}
+
+test "head strokes start at the tip and point backwards" {
+    let s = arrow_strokes(Line { from: Point { x: 0, y: 0 }, to: Point { x: 100, y: 0 } }, 5)
+    assert s.left.from == Point { x: 100, y: 0 }
+    assert s.right.from == Point { x: 100, y: 0 }
+    // Head side is 5 * 24 / 5 = 24 pixels long.
+    assert s.left.to == Point { x: 80, y: -12 }
+    assert s.right.to == Point { x: 80, y: 12 }
+}
+
+test "a zero length arrow does not divide by zero" {
+    let p = Point { x: 5, y: 5 }
+    let s = arrow_strokes(Line { from: p, to: p }, 10)
+    assert s.left.to == p
+}
+
+test "painting clips at the image edges" {
+    let pixels: Vec<u8> = Vec.filled(4 * 4 * 4, 0)
+    paint_line(mut pixels, 4, 4, Line { from: Point { x: -5, y: 0 }, to: Point { x: 9, y: 0 } }, 1)
+    assert pixels[0] == 255
+    assert pixels[3 * 4 * 4] == 0
+}
+
+test "arrows are painted in the brand red" {
+    let out = render(solid(100, 100, 0), one_arrow(Point { x: 10, y: 50 }, Point { x: 90, y: 50 }, 4))
+    assert red_at(out, 20, 50)
+}
+
+test "brush radius is half the width and never under one" {
+    let source = solid(100, 100, 0)
+    let from = Point { x: 10, y: 50 }
+    let to = Point { x: 90, y: 50 }
+
+    let odd = render(source, one_arrow(from, to, 7))
+    assert red_at(odd, 20, 53)
+    assert !red_at(odd, 20, 54)
+
+    let thin = render(source, one_arrow(from, to, 1))
+    assert red_at(thin, 20, 51)
+    assert !red_at(thin, 20, 52)
+
+    let none = render(source, one_arrow(from, to, 0))
+    assert red_at(none, 20, 51)
+    assert !red_at(none, 20, 52)
+}
+
+test "render leaves the source untouched" {
+    let source = solid(20, 20, 7)
+    let out = render(source, one_arrow(Point { x: 2, y: 10 }, Point { x: 18, y: 10 }, 4))
+    assert out.pixels != source.pixels
+    assert source.pixels == solid(20, 20, 7).pixels
+}
+
+test "an empty document keeps the source pixels" {
+    let source = solid(8, 8, 7)
+    source.pixels[13] = 200
+    let out = render(source, Document {})
+    assert out.pixels == source.pixels
+}
+
+test "a zero length arrow paints nothing" {
+    let source = solid(20, 20, 7)
+    let p = Point { x: 10, y: 10 }
+    let out = render(source, one_arrow(p, p, 10))
+    assert out.pixels == source.pixels
+}
+
+test "arrows outside the image are clipped" {
+    let source = solid(10, 10, 0)
+
+    let across = render(source, one_arrow(Point { x: -20, y: 5 }, Point { x: 30, y: 5 }, 2))
+    assert red_at(across, 0, 5)
+    assert red_at(across, 9, 5)
+
+    let down = render(source, one_arrow(Point { x: 5, y: -20 }, Point { x: 5, y: 30 }, 2))
+    assert red_at(down, 5, 0)
+    assert red_at(down, 5, 9)
+
+    let before = render(source, one_arrow(Point { x: -100, y: -100 }, Point { x: -50, y: -100 }, 4))
+    assert before.pixels == source.pixels
+
+    let after = render(source, one_arrow(Point { x: 200, y: 200 }, Point { x: 300, y: 200 }, 4))
+    assert after.pixels == source.pixels
+}
+
+test "the result has the size of the source" {
+    let out = render(solid(13, 7, 0), one_arrow(Point { x: 1, y: 1 }, Point { x: 11, y: 5 }, 3))
+    assert out.w == 13 && out.h == 7
+    assert out.pixels.len() == 13 * 7 * 4
+}
+
+test "the exported PNG decodes to the rendered image" {
+    let source = solid(30, 20, 255)
+    let doc = one_arrow(Point { x: 2, y: 10 }, Point { x: 28, y: 10 }, 4)
+    let back = image.decode(export_png(source, doc)?.view_of(), image.Caps.default())?
+    assert back.w == 30 && back.h == 20
+    assert back.pixels == render(source, doc).pixels
+}
+
+test "both sides of the arrow head are painted" {
+    let out = render(solid(120, 60, 0), one_arrow(Point { x: 0, y: 30 }, Point { x: 100, y: 30 }, 5))
+    assert red_at(out, 80, 18)
+    assert red_at(out, 80, 42)
+}
+
+test "every annotation in the document is painted" {
+    let doc = Document {
+        annotations: [
+            Annotation.Arrow { line: Line { from: Point { x: 5, y: 5 }, to: Point { x: 50, y: 5 } }, width: 4 },
+            Annotation.Arrow { line: Line { from: Point { x: 5, y: 80 }, to: Point { x: 50, y: 80 } }, width: 4 },
+        ],
+    }
+    let out = render(solid(60, 90, 0), doc)
+    assert red_at(out, 10, 5)
+    assert red_at(out, 10, 80)
+}
+
+test "head strokes rotate with a non horizontal arrow" {
+    let down = arrow_strokes(Line { from: Point { x: 0, y: 0 }, to: Point { x: 0, y: 100 } }, 5)
+    assert down.left.to == Point { x: 12, y: 80 }
+    assert down.right.to == Point { x: -12, y: 80 }
+
+    let slanted = arrow_strokes(Line { from: Point { x: 0, y: 0 }, to: Point { x: 60, y: 80 } }, 5)
+    assert slanted.left.to == Point { x: 58, y: 57 }
+    assert slanted.right.to == Point { x: 39, y: 71 }
+}
+
+test "the brush is round" {
+    let out = render(solid(100, 100, 0), one_arrow(Point { x: 20, y: 50 }, Point { x: 90, y: 50 }, 10))
+    // Radius 5: both ends of the brush axes are painted, the corner of its square is not.
+    assert red_at(out, 15, 50)
+    assert red_at(out, 20, 45)
+    assert !red_at(out, 15, 45)
+}

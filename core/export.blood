@@ -1,0 +1,51 @@
+namespace bloody_cap.core
+
+/// Returns a new image with the annotations painted in list order. `source` is left untouched.
+pub fn render(source: image.Image, doc: Document) -> image.Image {
+    let out = image.Image { w: source.w, h: source.h, pixels: source.pixels.view_of().to_vec() }
+    for annotation in doc.annotations {
+        match annotation {
+            .Arrow { line, width } => paint_arrow(mut out, line, width),
+        }
+    }
+    out
+}
+
+pub fn export_png(source: image.Image, doc: Document) -> Vec<u8> fails { image.Error } {
+    image.png_encode(render(source, doc))?
+}
+
+priv fn paint_arrow(mut target: image.Image, line: Line, width: i64) {
+    // A zero length line would still stamp the brush once.
+    if line.from == line.to { return }
+    let parts = arrow_strokes(line, width)
+    let radius = if width / 2 < 1 { 1 } else { width / 2 }
+    for stroke in [parts.shaft, parts.left, parts.right] {
+        paint_line(mut target.pixels, target.w.to_i64(), target.h.to_i64(), stroke, radius)
+    }
+}
+
+/// Paints a red line of the given radius into tightly packed RGBA pixels.
+priv fn paint_line(mut pixels: Vec<u8>, w: i64, h: i64, line: Line, radius: i64) {
+    let dx = line.to.x - line.from.x
+    let dy = line.to.y - line.from.y
+    let adx = if dx < 0 { -dx } else { dx }
+    let ady = if dy < 0 { -dy } else { dy }
+    let steps = if adx > ady { adx } else { ady }
+    for i in 0..=steps {
+        let cx = line.from.x + if steps == 0 { 0 } else { dx * i / steps }
+        let cy = line.from.y + if steps == 0 { 0 } else { dy * i / steps }
+        for oy in -radius..=radius {
+            for ox in -radius..=radius {
+                let x = cx + ox
+                let y = cy + oy
+                if ox * ox + oy * oy > radius * radius || x < 0 || y < 0 || x >= w || y >= h { continue }
+                let at = ((y * w + x) * 4).to_u64()
+                pixels[at] = 255
+                pixels[at + 1] = 45
+                pixels[at + 2] = 85
+                pixels[at + 3] = 255
+            }
+        }
+    }
+}
