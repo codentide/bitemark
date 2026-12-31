@@ -269,3 +269,312 @@ test "a capture is shown at the size it had on the screen, or smaller to fit" {
     assert view_scale(2200, 100, 1.0) == 0.5
     assert view_scale(100, 1360, 1.0) == 0.5
 }
+
+/// Gives the state the system font. False where there is none, and the text tests do nothing.
+priv fn with_font(mut s: State) -> bool needs { std.sys.Fs } {
+    s.font = bloody_cap.platform.font() catch {
+        bloody_cap.platform.Error.Unsupported | bloody_cap.platform.Error.Failed { .. } => return false,
+    }
+    true
+}
+
+/// A click of the text tool on the window point `x`, `y`, and the frames that focus the field.
+priv fn write_at(mut w: ui.Scene<Msg>, mut s: State, x: f32, y: f32) {
+    swipe(mut w, mut s, x, y, x, y)
+    ready(mut w, s)
+    ready(mut w, s)
+}
+
+priv fn write(mut w: ui.Scene<Msg>, mut s: State, content: str) {
+    send(mut w, mut s, .Commit { text: content.clone() })
+    ready(mut w, s)
+}
+
+priv fn press(mut w: ui.Scene<Msg>, mut s: State, key: ui.KeyIn) {
+    send(mut w, mut s, .Key { key: key })
+    ready(mut w, s)
+}
+
+priv fn command_z(mut w: ui.Scene<Msg>, mut s: State) {
+    send(mut w, mut s, .Key { key: ui.KeyIn.Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    ready(mut w, s)
+}
+
+priv fn typing_of(s: State) -> str {
+    if s.typing is .Some(typing) { return typing.text.clone() }
+    "(closed)"
+}
+
+priv fn origin_of(s: State) -> bloody_cap.core.Point {
+    if s.typing is .Some(typing) { return typing.at }
+    bloody_cap.core.Point { x: -9999, y: -9999 }
+}
+
+priv fn word_of(s: State, i: u64) -> str {
+    match s.doc.annotations[i] {
+        .Text { text: content, .. } => content.clone(),
+        .Arrow { .. } | .Frame { .. } => "",
+    }
+}
+
+/// What the run loop does with the previews, with made up image ids.
+priv fn matched(mut s: State, first: u32) -> Stale {
+    let stale = match_previews(s)
+    while s.previews.len() > stale.keep {
+        let _ = s.previews.pop() catch { NotFound => break }
+    }
+    let raw = first
+    for preview in stale.fresh {
+        s.previews.push(Preview { text: preview.text.clone(), px: preview.px, id: ui.ImageId { raw: raw } })
+        raw += 1
+    }
+    stale
+}
+
+priv fn image_rect(mut w: ui.Scene<Msg>, s: State, key: str) -> Option<ui.Rect> {
+    w.invalidate()
+    ready(mut w, s)
+    w.rect_of(ui.key("root").child("mat").child(key).child("image"))
+}
+
+test "a click, a word and Enter add a text at that point" {
+    provide { std.sys.Host } {
+        let state = opened()
+        if !with_font(mut state) { return }
+        state.tool = .Text
+        state.status = .Copied
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 200.0)
+        assert origin_of(state) == bloody_cap.core.Point { x: 38, y: 21 }
+        assert state.status == .Copied
+        write(mut w, mut state, "ñandú")
+        assert typing_of(state) == "ñandú"
+        assert state.status == .None
+        press(mut w, mut state, .Enter)
+        assert state.typing.is_none()
+        assert state.doc.annotations.len() == 1
+        let (wide, high) = bloody_cap.core.text_size(state.font.bytes.view_of(), "ñandú", 28)?
+        let at = bloody_cap.core.Point { x: 38, y: 21 }
+        assert state.doc.annotations[0] == bloody_cap.core.Annotation.Text { at: at, text: "ñandú", px: 28, w: wide, h: high }
+        command_z(mut w, mut state)
+        assert state.doc.annotations.is_empty()
+    }
+}
+
+test "Escape and Enter with only spaces add no text" {
+    provide { std.sys.Host } {
+        let state = opened()
+        if !with_font(mut state) { return }
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 200.0)
+        write(mut w, mut state, "abc")
+        press(mut w, mut state, .Escape)
+        assert state.typing.is_none()
+        write_at(mut w, mut state, 300.0, 200.0)
+        write(mut w, mut state, "   ")
+        press(mut w, mut state, .Enter)
+        assert state.typing.is_none()
+        assert state.doc.annotations.is_empty()
+    }
+}
+
+test "a click elsewhere and a tool change confirm the text" {
+    provide { std.sys.Host } {
+        let state = opened()
+        if !with_font(mut state) { return }
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 200.0)
+        write(mut w, mut state, "one")
+        write_at(mut w, mut state, 300.0, 300.0)
+        assert state.doc.annotations.len() == 1
+        assert typing_of(state) == ""
+        assert origin_of(state) == bloody_cap.core.Point { x: 38, y: 121 }
+        write(mut w, mut state, "two")
+        assert typing_of(state) == "two"
+        click(mut w, mut state, "arrow")
+        assert state.tool == .Arrow
+        assert state.typing.is_none()
+        assert state.doc.annotations.len() == 2
+        assert word_of(state, 0) == "one"
+        assert word_of(state, 1) == "two"
+    }
+}
+
+test "the Undo button drops the text being written and keeps the document" {
+    provide { std.sys.Host } {
+        let state = opened()
+        if !with_font(mut state) { return }
+        state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 200.0)
+        write(mut w, mut state, "abc")
+        click(mut w, mut state, "undo")
+        assert state.typing.is_none()
+        assert state.doc.annotations.len() == 1
+    }
+}
+
+test "a text right of the capture widens the canvas while writing" {
+    provide { std.sys.Host } {
+        let state = opened()
+        if !with_font(mut state) { return }
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 460.0, 200.0)
+        write(mut w, mut state, "abc")
+        assert live_canvas(state).w > 160
+        press(mut w, mut state, .Enter)
+        assert bloody_cap.core.canvas_of(160, 136, state.doc).w > 160
+        command_z(mut w, mut state)
+        assert bloody_cap.core.canvas_of(160, 136, state.doc) == bloody_cap.core.Rect { w: 160, h: 136 }
+    }
+}
+
+test "a long text stops at the right edge of the mat, also in the field" {
+    provide { std.sys.Host } {
+        let state = opened()
+        if !with_font(mut state) { return }
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 560.0, 200.0)
+        let kept: u64 = 0
+        for _ in 0..20 {
+            write(mut w, mut state, "A")
+            if typing_of(state).len() == kept { break }
+            kept = typing_of(state).len()
+        }
+        assert kept > 1 && kept < 20
+        write(mut w, mut state, "A")
+        assert typing_of(state).len() == kept
+        // The field dropped the refused letters too, so one Backspace removes a kept one.
+        press(mut w, mut state, .Backspace)
+        assert typing_of(state).len() == kept - 1
+        let edge: i64 = 420
+        if state.typing is .Some(typing) { assert typing.at.x + typing.w <= edge }
+    }
+}
+
+test "a click near the bottom and right edges keeps the caret inside" {
+    provide { std.sys.Host } {
+        let state = opened()
+        if !with_font(mut state) { return }
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 679.0, 419.0)
+        assert origin_of(state) == bloody_cap.core.Point { x: 378, y: 222 }
+    }
+}
+
+test "a release outside the mat and a drag add nothing" {
+    provide { std.sys.Host } {
+        let state = opened()
+        if !with_font(mut state) { return }
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        swipe(mut w, mut state, 300.0, 200.0, 300.0, 10.0)
+        assert state.typing.is_none()
+        swipe(mut w, mut state, 300.0, 200.0, 400.0, 250.0)
+        assert state.draft.is_none()
+        assert state.typing.is_some()
+        assert state.doc.annotations.is_empty()
+    }
+}
+
+test "copy while writing exports the text" {
+    provide { std.sys.Host, ui.desktop.Host.Memory } {
+        let state = opened(40.0, 30.0)
+        if !with_font(mut state) { return }
+        let font = bloody_cap.platform.font() catch {
+            bloody_cap.platform.Error.Unsupported | bloody_cap.platform.Error.Failed { .. } => return,
+        }
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 340.0, 220.0)
+        write(mut w, mut state, "abc")
+        let .Some(r) = w.rect_of(ui.key("root").child("bar").child("copy")) else {
+            assert false
+            return
+        }
+        swipe(mut w, mut state, r.x + 4.0, r.y + 4.0, r.x + 4.0, r.y + 4.0)
+        assert state.typing.is_none()
+        assert state.doc.annotations.len() == 1
+        perform(mut state, source(), font.bytes.view_of())
+        assert state.status == .Copied
+        let history = ui.desktop.MemoryDesktopCtrl.clipboard_png_history()
+        assert history.len() == 1
+        let back = image.decode(history[0].view_of(), image.Caps.default())?
+        assert back.w > 40
+    }
+}
+
+test "there is no Text button without a font" {
+    let state = opened()
+    let w = scene()
+    ready(mut w, state)
+    assert w.rect_of(ui.key("root").child("bar").child("text").child("hit")).is_none()
+}
+
+test "previews follow an undo and a new text" {
+    provide { std.sys.Host } {
+        let state = opened()
+        if !with_font(mut state) { return }
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 200.0)
+        write(mut w, mut state, "one")
+        press(mut w, mut state, .Enter)
+        // Drawn before the previews are matched.
+        assert image_rect(mut w, state, "ink0").is_none()
+        assert matched(mut state, 7).fresh.len() == 1
+        assert image_rect(mut w, state, "ink0").is_some()
+        let same = match_previews(state)
+        assert same.keep == 1 && same.release.is_empty() && same.fresh.is_empty()
+
+        command_z(mut w, mut state)
+        write_at(mut w, mut state, 300.0, 200.0)
+        write(mut w, mut state, "two")
+        press(mut w, mut state, .Enter)
+        // The old image is not shown for the new text.
+        assert image_rect(mut w, state, "ink0").is_none()
+        let stale = matched(mut state, 8)
+        assert stale.keep == 0
+        assert stale.release.len() == 1 && stale.release[0] == ui.ImageId { raw: 7 }
+        assert stale.fresh.len() == 1 && stale.fresh[0].text == "two"
+
+        command_z(mut w, mut state)
+        let gone = matched(mut state, 9)
+        assert gone.release.len() == 1 && gone.fresh.is_empty()
+        assert state.previews.is_empty()
+    }
+}
+
+test "a text left of the capture keeps its place after the window shrinks" {
+    let state = opened()
+    resize_window(mut state, ui.Size { w: 880.0, h: 520.0 })
+    resize_window(mut state, ui.Size { w: 680.0, h: 420.0 })
+    // Starts 300 points left of the capture, past the left edge of the mat.
+    let at = bloody_cap.core.Point { x: -300, y: 20 }
+    state.doc.add(bloody_cap.core.Annotation.Text { at: at, text: "abc", px: 28, w: 60, h: 34 })
+    let _ = matched(mut state, 7)
+    let w = scene()
+    let .Some(r) = image_rect(mut w, state, "ink0") else {
+        assert false
+        return
+    }
+    assert r.x == mat_origin(state).x - 300.0
+    assert r.y == 44.0 + mat_origin(state).y + 20.0
+    assert r.w == 60.0 && r.h == 34.0
+}

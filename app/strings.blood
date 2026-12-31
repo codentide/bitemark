@@ -10,6 +10,7 @@ pub fn lang_of(locale: str) -> Lang {
 pub struct Strings {
     pub arrow: str,
     pub frame: str,
+    pub text: str,
     pub undo: str,
     pub copy: str,
     pub save: str,
@@ -24,6 +25,7 @@ pub fn strings(lang: Lang) -> Strings {
         .En => Strings {
             arrow: "Arrow",
             frame: "Box",
+            text: "Text",
             undo: "Undo",
             copy: "Copy",
             save: "Save PNG",
@@ -35,6 +37,7 @@ pub fn strings(lang: Lang) -> Strings {
         .Es => Strings {
             arrow: "Flecha",
             frame: "Cuadro",
+            text: "Texto",
             undo: "Deshacer",
             copy: "Copiar",
             save: "Guardar PNG",

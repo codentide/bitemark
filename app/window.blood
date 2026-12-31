@@ -68,6 +68,48 @@ priv fn window_size(s: State) -> ui.Size {
     ui.Size { w: if s.w > MIN_W { s.w } else { MIN_W }, h: if tall > MIN_H { tall } else { MIN_H } }
 }
 
+/// Whether `font` can measure a text.
+priv fn measures(font: [u8]) -> bool {
+    let _ = bloody_cap.core.text_size(font, "A", 28) catch { bloody_cap.core.TextError { .. } => return false }
+    true
+}
+
+/// Registers the font of the texts in the window. Without it there is no text tool.
+priv fn register(mut s: State, mut win: ui.Window, font: bloody_cap.platform.Font) needs { ui.WindowHost } {
+    if !measures(font.bytes.view_of()) || !win.font(ui.FACE_USER, font.path, 3u8) { return }
+    // With kerning the text would change width when it is confirmed. Nothing to do if refused.
+    let _ = win.font_features(ui.FACE_USER, "kern=0")
+    s.font = bloody_cap.platform.Font { path: font.path.clone(), bytes: font.bytes.clone() }
+}
+
+/// The image of a text, or none if it cannot be painted.
+priv fn upload_text(mut win: ui.Window, a: bloody_cap.core.Annotation, font: [u8]) -> ui.ImageId needs { ui.WindowHost } {
+    match a {
+        .Text { text: content, px, w, h, .. } => {
+            let bitmap = bloody_cap.core.text_bitmap(font, content, px, w, h) catch {
+                bloody_cap.core.TextError { .. } => return ui.ImageId { raw: 0 },
+            }
+            win.upload_image(bitmap.pixels.view_of(), bitmap.w, bitmap.h)
+        }
+        .Arrow { .. } | .Frame { .. } => ui.ImageId { raw: 0 },
+    }
+}
+
+/// Releases and uploads what `stale` says.
+priv fn refresh(mut s: State, mut win: ui.Window, move stale: Stale, font: [u8]) needs { ui.WindowHost } {
+    for id in stale.release {
+        win.release_image(id)
+    }
+    while s.previews.len() > stale.keep {
+        let _ = s.previews.pop() catch { NotFound => break }
+    }
+    for preview in stale.fresh {
+        let i = s.previews.len()
+        let id = upload_text(mut win, s.doc.annotations[i], font)
+        s.previews.push(Preview { text: preview.text.clone(), px: preview.px, id: id })
+    }
+}
+
 /// Shows the editor over `source` until the user closes it.
 pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host, ui.WindowHost } {
     // The density of the screen is only known once the window is open: start as if it were 2x.
@@ -98,6 +140,7 @@ pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host,
             let _ = runner.with_window(ui.app.MAIN) { win =>
                 state.image = win.upload_image(source.pixels.view_of(), source.w.to_u64(), source.h.to_u64())
                 state.checks = win.upload_image(checks.view_of(), TILE, TILE)
+                register(mut state, mut win, font)
                 if win.window_display() is .Some(display) {
                     if display.scale > 0.0 && display.scale != 2.0 {
                         fit(mut state, source.w, source.h, display.scale)
@@ -114,6 +157,11 @@ pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host,
                 resize_window(mut state, ui.Size { w: info.w, h: info.h })
                 runner.invalidate_all()
             }
+        }
+        let stale = match_previews(state)
+        if stale.keep < state.previews.len() || !stale.fresh.is_empty() {
+            let _ = runner.with_window(ui.app.MAIN) { win => refresh(mut state, mut win, move stale, font.bytes.view_of()) }
+            runner.invalidate_all()
         }
         if state.request != .None {
             perform(mut state, source, font.bytes.view_of())
