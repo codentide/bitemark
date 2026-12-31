@@ -101,3 +101,10 @@ test "save writes a PNG of the source size" {
         assert back.w == 40 && back.h == 30
     }
 }
+
+test "a capture is shown at the size it had on the screen, or smaller to fit" {
+    assert view_scale(160, 136, 1.0) == 1.0
+    assert view_scale(160, 136, 2.0) == 0.5
+    assert view_scale(2200, 100, 1.0) == 0.5
+    assert view_scale(100, 1360, 1.0) == 0.5
+}

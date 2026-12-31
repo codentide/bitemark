@@ -45,14 +45,31 @@ pub fn perform(mut s: State, source: image.Image) needs { std.sys.Fs, ui.desktop
     s.request = .None
 }
 
+/// Points per image pixel: the size the capture had on a screen with `density` pixels
+/// per point, or smaller when it would not fit.
+priv fn view_scale(w: u32, h: u32, density: f32) -> f32 {
+    let fit_w = MAX_W / w.to_f32()
+    let fit_h = MAX_H / h.to_f32()
+    let fit = if fit_w < fit_h { fit_w } else { fit_h }
+    let full = 1.0 / density
+    if fit < full { fit } else { full }
+}
+
+priv fn resize(mut s: State, source: image.Image, density: f32) {
+    s.scale = view_scale(source.w, source.h, density)
+    s.w = source.w.to_f32() * s.scale
+    s.h = source.h.to_f32() * s.scale
+}
+
+priv fn window_size(s: State) -> ui.Size {
+    ui.Size { w: if s.w > MIN_W { s.w } else { MIN_W }, h: s.h + ROW_H }
+}
+
 /// Shows the editor over `source` until the user closes it.
 pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host, ui.WindowHost } {
-    let fit_w = MAX_W / source.w.to_f32()
-    let fit_h = MAX_H / source.h.to_f32()
-    let fit = if fit_w < fit_h { fit_w } else { fit_h }
-    // Captures are 2x on high density screens, so never show them above half size.
-    let scale = if fit < 0.5 { fit } else { 0.5 }
-    let state = State { w: source.w.to_f32() * scale, h: source.h.to_f32() * scale, scale: scale, lang: lang }
+    // The density of the screen is only known once the window is open: start as if it were 2x.
+    let state = State { lang: lang }
+    resize(mut state, source, 2.0)
 
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
@@ -60,13 +77,25 @@ pub fn run(source: image.Image, lang: Lang) needs { std.sys.Fs, ui.desktop.Host,
     loop {
         let running = runner.next(
             mut state,
-            { s, shell => shell.window(ui.app.MAIN, "Bloody Cap", if s.w > MIN_W { s.w } else { MIN_W }, s.h + ROW_H) },
+            { s, shell =>
+                let size = window_size(s)
+                shell.window(ui.app.MAIN, "Bloody Cap", size.w, size.h)
+            },
             { _, s, v => draw(s, mut v) },
             on,
         )
         if !running { break }
         if !uploaded {
-            let _ = runner.with_window(ui.app.MAIN) { win => state.image = win.upload_image(source.pixels.view_of(), source.w.to_u64(), source.h.to_u64()) }
+            let _ = runner.with_window(ui.app.MAIN) { win =>
+                state.image = win.upload_image(source.pixels.view_of(), source.w.to_u64(), source.h.to_u64())
+                if win.window_display() is .Some(display) {
+                    if display.scale > 0.0 && display.scale != 2.0 {
+                        resize(mut state, source, display.scale)
+                        let size = window_size(state)
+                        win.set_logical_size(size.w.to_u32(), size.h.to_u32())
+                    }
+                }
+            }
             runner.invalidate_all()
             uploaded = true
         }
