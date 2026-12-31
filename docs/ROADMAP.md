@@ -19,6 +19,7 @@ bloody-cap/
 ## Reglas de arquitectura
 
 - `core/` y `app/` no preguntan en qué sistema operativo están.
+- La interfaz sale en español si el idioma del sistema es español, y en inglés si no. No hay selector.
 - Todo lo específico de un sistema entra por `platform/`. Sumar Windows o Linux es completar un archivo.
 - La imagen original no se modifica: anotaciones, recorte y pixelado son datos que se aplican al exportar.
 - Undo quita el último elemento de la lista de anotaciones.
@@ -152,9 +153,11 @@ Referencia de la prueba de viabilidad (no comparable todavía): abrir una imagen
 - Clipboard de imágenes de `ui` en Windows.
 - Atajo global sin ícono en la barra de menú.
 - Grabación de pantalla desde Blood.
+- El PNG exportado pierde la resolución (DPI) y el perfil de color: `image.png.encode` solo escribe `IHDR`,
+  `IDAT` e `IEND`. Al pegar, una captura Retina podría verse al doble de tamaño. Se comprueba pegando una real.
 
 ## Pendiente de decidir
 
 - Licencia.
-- Idioma de la interfaz y del README.
+- Idioma del README.
 - Cuándo publicar el repo en GitHub.

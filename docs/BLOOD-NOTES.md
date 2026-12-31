@@ -16,6 +16,21 @@ are added when the milestone is verified.
 - `std.sys.Fs.exists` can fail: it needs `?` or a `catch`.
 - The error of a catch-all `catch { e => ... }` arm cannot be printed.
 - `dbg` is removed from release builds. Use `blood build --dev` to see it.
+- There are no imports and no short namespace paths: from `bloody_cap.app`, `core.Line` fails with
+  `unbound_name`. Write `bloody_cap.core.Line`.
+- A `try` block that raises two error types needs every one of them handled, or it fails with
+  `non_exhaustive_match`. Use one small `try` per foreign call and keep the domain failures outside it.
+- `std.sys.Process.run` fails with `Nonzero` on any exit code but 0. To read the code, use
+  `std.sys.Process.run_status`.
+
+**Checks and tests**
+
+- `blood lint` exits 1 on warnings, and a pipe to `tail` hides that. Run it without a pipe.
+- Lint `silent_catch` rejects `catch { e => Status.X }` even when the status reaches the user. Name every
+  error variant in the arm.
+- Lint `unwired_export` reports a public function that only tests call. It is expected until a later unit
+  calls it.
+- A `*_tests.blood` file in the same namespace can call a `priv fn`.
 
 **Packages**
 
@@ -30,11 +45,11 @@ are added when the milestone is verified.
 - The event loop sleeps when nothing happens. A temporary debug hook that must run on its own needs
   `set_idle_wait_ms`.
 - `Scene.input_with` expects a callback that returns `Cmds`; `runner.next` expects one that takes `mut Cmds`.
-  See `on_step` in `ui_tests.blood`.
+  See `on_step` in `app/app_tests.blood`.
 - Mouse input can be tested without a window: `ui.Window.headless` plus `Scene.input_with`.
 
-**Found in the signatures, not tried yet**
+**Not proven on a real system yet**
 
-- `ui.desktop.clipboard_write_png` copies a PNG.
-- `ui.Window.register_hotkey` registers a global hotkey.
+- `ui.desktop.clipboard_write_png` copies a PNG. Tested only with the memory clipboard (`ui.desktop.Host.Memory`).
+- `ui.Window.register_hotkey` registers a global hotkey. `spikes/hotkey` compiles, but it has not been run.
 - `text.font` reads fonts, and `ui.WindowHost.read_pixels` reads the window's pixels.
