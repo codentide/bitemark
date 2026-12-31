@@ -1,0 +1,122 @@
+namespace bloody_cap
+
+const MAX_W: f32 = 1100.0
+const MAX_H: f32 = 680.0
+const OUT: str = "annotated.png"
+
+@derive(Copy, Eq) pub enum Msg { Drag(Arrow), Save }
+
+/// UI state. Arrow coordinates are in image pixels, so export needs no conversion.
+@derive(Copy) pub struct State {
+    image: ui.ImageId = ui.ImageId { raw: 0 },
+    w: f32 = 0.0,
+    h: f32 = 0.0,
+    scale: f32 = 1.0,
+    arrow: Arrow = Arrow {},
+    save: bool = false,
+}
+
+fn head_size(s: State) -> i64 { (24.0 / s.scale).to_i64() }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { gap: 8.0 }) { mut v =>
+        v.stack("shot", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            let size = ui.Size { w: s.w, h: s.h }
+            v.image("image", size, s.image)
+            v.canvas_static("ink", size) { c =>
+                if s.arrow.from != s.arrow.to {
+                    let style = ui.canvas.StrokeStyle { width: 5.0, ink: ui.Color.srgb(255, 45, 85, 1.0) }
+                    let parts = strokes(s.arrow, head_size(s))
+                    stroke(mut c, parts.shaft, s.scale, style)
+                    stroke(mut c, parts.left, s.scale, style)
+                    stroke(mut c, parts.right, s.scale, style)
+                }
+            }
+            v.on_drag { ev =>
+                let from = Point { x: ((ev.start_x - ev.rect.x) / s.scale).to_i64(), y: ((ev.start_y - ev.rect.y) / s.scale).to_i64() }
+                let to = Point { x: ((ev.x - ev.rect.x) / s.scale).to_i64(), y: ((ev.y - ev.rect.y) / s.scale).to_i64() }
+                .Some(Msg.Drag(Arrow { from: from, to: to }))
+            }
+        }
+        v.button("save", "Guardar PNG", Msg.Save)
+    }
+}
+
+fn stroke(mut c: ui.canvas.Ctx, a: Arrow, scale: f32, style: ui.canvas.StrokeStyle) {
+    let from = ui.canvas.Pt.new(a.from.x.to_f32() * scale, a.from.y.to_f32() * scale)
+    let to = ui.canvas.Pt.new(a.to.x.to_f32() * scale, a.to.y.to_f32() * scale)
+    c.line(from, to, style)
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Drag(arrow) => s.arrow = arrow,
+        Msg.Save => s.save = true,
+    }
+}
+
+/// Writes the capture with the arrow painted into the original pixels.
+fn export(source: image.Image, s: State) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error } {
+    let out = image.Image { w: source.w, h: source.h, pixels: source.pixels.view_of().to_vec() }
+    let parts = strokes(s.arrow, head_size(s))
+    let radius = (2.5 / s.scale).to_i64()
+    for line in [parts.shaft, parts.left, parts.right] {
+        paint_line(mut out.pixels, out.w.to_i64(), out.h.to_i64(), line, radius)
+    }
+    std.sys.Fs.write(OUT, image.png_encode(out)?)?
+    std.sys.Stdio.write_out("saved $OUT\n")?
+}
+
+/// Opens the given PNG, or captures an area with macOS `screencapture`.
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        try { run_app()? } catch { e => {
+            std.sys.Stdio.eprintln("Bloody Cap: the capture could not be opened or saved")
+            return 1
+        } }
+    }
+    0
+}
+
+fn run_app() needs { std.sys.Host, ui.WindowHost } fails { std.sys.IoError, std.sys.Nonzero, image.Error } {
+    let args = std.os.args()
+    let path = if args.len() > 0 { args[0].clone() } else { "capture.png" }
+    if args.len() == 0 {
+        let cmd = std.sys.command("/usr/sbin/screencapture")
+        cmd.args.push("-i")
+        cmd.args.push(path.clone())
+        let _ = std.sys.Process.run(cmd)?
+        // Pressing Escape exits cleanly without writing a file.
+        if !std.sys.Fs.exists(path)? { return }
+    }
+    let source = image.decode(std.sys.Fs.read(path)?, image.Caps.default())?
+
+    let fit_w = MAX_W / source.w.to_f32()
+    let fit_h = MAX_H / source.h.to_f32()
+    let fit = if fit_w < fit_h { fit_w } else { fit_h }
+    // Captures are 2x on Retina screens, so never show them above half size.
+    let scale = if fit < 0.5 { fit } else { 0.5 }
+    let state = State { w: source.w.to_f32() * scale, h: source.h.to_f32() * scale, scale: scale }
+
+    let runner = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer runner.close()
+    let uploaded = false
+    loop {
+        let running = runner.next(
+            mut state,
+            { s, shell => shell.window(ui.app.MAIN, "Trazo", if s.w > 320.0 { s.w } else { 320.0 }, s.h + 48.0) },
+            { _, s, v => draw(s, mut v) },
+            on,
+        )
+        if !running { break }
+        if !uploaded {
+            let _ = runner.with_window(ui.app.MAIN) { win => state.image = win.upload_image(source.pixels.view_of(), source.w.to_u64(), source.h.to_u64()) }
+            runner.invalidate_all()
+            uploaded = true
+        }
+        if state.save {
+            export(source, state)?
+            state.save = false
+        }
+    }
+}

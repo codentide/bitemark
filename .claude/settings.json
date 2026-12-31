@@ -1,0 +1,6 @@
+{
+  "enabledPlugins": {
+    "code-audit@codentide": true,
+    "local-artifact@codentide": true
+  }
+}

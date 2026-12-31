@@ -1,0 +1,59 @@
+namespace bloody_cap
+
+/// A point in image pixel coordinates.
+@derive(Copy, Eq) pub struct Point { pub x: i64 = 0, pub y: i64 = 0 }
+
+@derive(Copy, Eq) pub struct Arrow { pub from: Point = Point {}, pub to: Point = Point {} }
+
+/// The three strokes of an arrow: the shaft and both sides of the head.
+pub struct Strokes { pub shaft: Arrow, pub left: Arrow, pub right: Arrow }
+
+/// Head sides are the reversed shaft rotated about 30 degrees, using
+/// integer factors: cos 30 = 866/1000 and sin 30 = 500/1000.
+pub fn strokes(a: Arrow, head: i64) -> Strokes {
+    let dx = a.from.x - a.to.x
+    let dy = a.from.y - a.to.y
+    let len = isqrt(dx * dx + dy * dy)
+    if len == 0 { return Strokes { shaft: a, left: a, right: a } }
+    let hx = dx * head / len
+    let hy = dy * head / len
+    let left = Point { x: a.to.x + (hx * 866 - hy * 500) / 1000, y: a.to.y + (hx * 500 + hy * 866) / 1000 }
+    let right = Point { x: a.to.x + (hx * 866 + hy * 500) / 1000, y: a.to.y + (hy * 866 - hx * 500) / 1000 }
+    Strokes { shaft: a, left: Arrow { from: a.to, to: left }, right: Arrow { from: a.to, to: right } }
+}
+
+fn isqrt(n: i64) -> i64 {
+    if n < 2 { return n }
+    let x: i64 = n
+    let next: i64 = (x + 1) / 2
+    while next < x {
+        x = next
+        next = (x + n / x) / 2
+    }
+    x
+}
+
+/// Paints a red line of the given radius into tightly packed RGBA pixels.
+pub fn paint_line(mut pixels: Vec<u8>, w: i64, h: i64, line: Arrow, radius: i64) {
+    let dx = line.to.x - line.from.x
+    let dy = line.to.y - line.from.y
+    let adx = if dx < 0 { -dx } else { dx }
+    let ady = if dy < 0 { -dy } else { dy }
+    let steps = if adx > ady { adx } else { ady }
+    for i in 0..=steps {
+        let cx = line.from.x + if steps == 0 { 0 } else { dx * i / steps }
+        let cy = line.from.y + if steps == 0 { 0 } else { dy * i / steps }
+        for oy in -radius..=radius {
+            for ox in -radius..=radius {
+                let x = cx + ox
+                let y = cy + oy
+                if ox * ox + oy * oy > radius * radius || x < 0 || y < 0 || x >= w || y >= h { continue }
+                let at = ((y * w + x) * 4).to_u64()
+                pixels[at] = 255
+                pixels[at + 1] = 45
+                pixels[at + 2] = 85
+                pixels[at + 3] = 255
+            }
+        }
+    }
+}

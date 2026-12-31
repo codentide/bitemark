@@ -1,0 +1,12 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/bloody-cap
+annotated.png
+capture.png
+.claude/settings.local.json

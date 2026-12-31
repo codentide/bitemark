@@ -1,0 +1,20 @@
+namespace bloody_cap
+
+/// Adapts `on` to the returning shape that `Scene.input_with` expects.
+fn on_step(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    on(mut s, move msg, mut cmds)
+    cmds
+}
+
+test "dragging with the mouse over the capture draws an arrow in image pixels" {
+    let text = ui.OutlineText {}
+    let sh = ui.Window.headless(.Dark)
+    let state = State { w: 400.0, h: 200.0, scale: 0.5 }
+    let w = ui.Scene.open<Msg>(64u64, 400.0, 260.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(state, mut sh, text, draw)
+    w.input_with(mut state, .Down { x: 50.0, y: 40.0 }, draw, on_step)
+    w.input_with(mut state, .Move { x: 150.0, y: 90.0 }, draw, on_step)
+    w.input_with(mut state, .Up { x: 150.0, y: 90.0 }, draw, on_step)
+    assert state.arrow == Arrow { from: Point { x: 100, y: 80 }, to: Point { x: 300, y: 180 } }
+}
