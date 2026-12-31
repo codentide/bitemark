@@ -31,7 +31,8 @@ blood build -o ./bloody-cap
 ## blueprint overrides (this repo wins over the skill and its runbook)
 
 - **Every unit is `model: sonnet`. Never `haiku`**, in the plan or when launching a builder.
-  Critical units keep `effort: high`.
+  Effort: `medium` by default, never `low`. `high` only for critical units: `platform/` (FFI),
+  the document model or export in `core/`, and contracts between modules. Do not raise it "just in case".
 - Every spec tells the builder to read the Blood skill above.
 - `blood check` covers the whole package, so a half written file of one builder can break the
   check of another. Until a parallel wave has been proven here, build M0 one unit at a time.
