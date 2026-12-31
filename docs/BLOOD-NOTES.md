@@ -22,6 +22,11 @@ are added when the milestone is verified.
   `non_exhaustive_match`. Use one small `try` per foreign call and keep the domain failures outside it.
 - `std.sys.Process.run` fails with `Nonzero` on any exit code but 0. To read the code, use
   `std.sys.Process.run_status`.
+- A counter written `let n = 0` and then used with `n += 1` is refused with `untyped_literal`. Write `let n: u64 = 0`.
+- `std.mem.take(mut x.field)` moves a `Vec` out of a struct field, and `std.mem.replace` does it with a new value.
+- `pixels.copy_from_slice(at, src, from, count)` copies a run of bytes into a `Vec<u8>` without a loop.
+- Labeled arguments for the defaulted parameters of a function (`f(w: 1.0)`) fail with `unsupported_type`.
+  Pass them by position.
 
 **Checks and tests**
 
@@ -31,6 +36,12 @@ are added when the milestone is verified.
 - Lint `unwired_export` reports a public function that only tests call. It is expected until a later unit
   calls it.
 - A `*_tests.blood` file in the same namespace can call a `priv fn`.
+- Lint `unmarked_copy` reports an enum whose payloads are all `Copy` when it does not derive it.
+- `assert try f(x) is .Err(_)` does not compile. Write `assert (try f(x)).is_err()`.
+- A test holds no `std.sys.Fs`. To read the real disk: `provide { std.sys.Host } { platform_call()? }`.
+- `dbg(x)` returns `x`, so as the last line of a test it fails with `type_mismatch`. Write `let _ = dbg(x)`.
+- Tests with a real font pass with broken glyph code if they only ask for painted pixels. Assert sizes and where
+  the ink is, and try broken versions of the code.
 
 **Packages**
 
@@ -50,9 +61,27 @@ are added when the milestone is verified.
   `runner.with_window(...)`. `WindowHost.display_at_pointer(0, ...)` answers nothing.
 - `WindowSpec.standard` sets only the initial size. To resize an open window use `win.set_logical_size`.
 - Mouse input can be tested without a window: `ui.Window.headless` plus `Scene.input_with`.
+- After `Scene.input_with`, `rect_of` a node that the message created answers nothing until `w.invalidate()` and
+  another `step_with`.
+- The window mixes colors in linear light. An `opacity` looks brighter than the same number in CSS (0.35 on a
+  dark background looks like 0.6), and an export that mixes in sRGB gives heavier edges than the screen.
+- The window interpolates straight alpha: a clear pixel with RGB 0, 0, 0 darkens the edges of a scaled image.
+  Give clear pixels the color of the drawing.
+- `win.set_logical_size` on an open window does not update the layout by itself: the resize event is held back for
+  changes made from code. At start it works.
+- Synthetic clicks do not reach the window. To see a state, build a scratch copy that starts in it.
+
+**Fonts and drawing**
+
+- `text.font` gives glyph outlines through an `OutlineSink`; `svg.raster_fill_solid` paints them. A character
+  without a glyph gives `None`: the window falls back to another font, `text.font` does not.
+- `svg.Canvas.pixels` is premultiplied RGBA, and its alpha byte is the coverage. `svg.canvas_into_surface` turns it
+  into straight alpha in 8 bits, so the color of faint pixels is rounded.
+- `svg` refuses canvases with a side over 32768 or over 256 MiB. `image.png_encode` has its own limit, but only
+  after the image exists: check `image.MAX_RASTER_PIXELS` before allocating.
 
 **Not proven on a real system yet**
 
 - `ui.desktop.clipboard_write_png` copies a PNG. Tested only with the memory clipboard (`ui.desktop.Host.Memory`).
 - `ui.Window.register_hotkey` registers a global hotkey. `spikes/hotkey` compiles, but it has not been run.
-- `text.font` reads fonts, and `ui.WindowHost.read_pixels` reads the window's pixels.
+- `ui.WindowHost.read_pixels` reads the window's pixels.

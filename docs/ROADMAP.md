@@ -31,6 +31,7 @@ bloody-cap/
 |---|---|
 | M0. Base | Carpetas armadas y una captura con flecha se copia al clipboard. Programa de prueba del atajo global |
 | M1. Editor | Cuadro, texto y undo |
+| M1b. Ajustar | Mover, arrastrar y agrandar lo ya puesto |
 | M2. Acabado | Recorte, pixelado y fondo con degradado, esquinas redondeadas y sombra |
 | M3. MVP | Atajo global y `.app`: se usa sin terminal |
 
@@ -78,15 +79,19 @@ Decidido por Marco al probar M0:
 - Flecha, cuadro y texto son modos que se activan, como en Shottr.
 - Empezar otra flecha no borra la anterior (en M0 la reemplaza).
 - La flecha se mejora visualmente, con Shottr como referencia.
-- Mover y estirar una anotación ya puesta espera a después de M1. Falta definir en qué hito.
+- Mover y estirar una anotación ya puesta espera a M1b.
+- La barra ocupa la franja del título: modos y deshacer con ícono, Copiar y Guardar PNG con texto.
+- El texto se escribe sobre la imagen, donde se hizo clic. Enter confirma y Escape cancela.
+- La captura va pegada a los bordes de la ventana y, si es más chica, centrada sobre un fondo a cuadros.
+- Lo que se dibuja o escribe fuera de la captura agranda el PNG, en gris muy oscuro (`#1c1c1e`).
+- Tipografía: Arial Bold del sistema por ahora. La ruta vive solo en `platform/`.
 
-Propuesto, a cerrar en `/blueprint` con un mock:
+Decidido al construir:
 
-- Barra arriba con los modos y el activo resaltado; Copiar y Guardar en la misma barra.
-  Tiene que ocupar la franja del título: en M0 los botones de la ventana tapan la parte de arriba de la
-  captura (visto por Marco con una captura chica).
-- Flecha rellena: cola fina que se ensancha hacia una punta triangular sólida, igual en pantalla y en el PNG.
-- Probar primero cómo se pinta texto en el PNG, antes de armar la barra.
+- El texto de pantalla y el del PNG salen de la misma función (`core.text_bitmap`), que lee la fuente con
+  `text.font` y la pinta con `svg`.
+- El PNG mezcla los bordes suavizados en luz lineal, igual que la ventana.
+- No se aceptan caracteres que la fuente no tiene (emoji, chino, japonés): la barra avisa.
 
 Se verifica:
 
@@ -96,14 +101,22 @@ Se verifica:
 4. El texto exportado coincide en posición y tamaño con el de pantalla.
 5. Hay tests de `core/` para cada tipo de anotación y para undo.
 
-Fuera: mover o editar una anotación ya puesta, elegir color o grosor, recorte y pixelado.
+Fuera: mover o editar una anotación ya puesta, elegir color o grosor, texto de varios renglones, tooltips,
+recorte y pixelado.
 
-Por decidir en `/blueprint`:
+Límites conocidos:
 
-- Cómo se escribe el texto (sobre la imagen o en un campo aparte).
-- Cómo se pinta texto en el PNG exportado: es el mayor riesgo de M1. Blood trae lectura de fuentes
-  (`text.font`) y lectura de píxeles de la ventana (`read_pixels`); ninguna está probada acá.
-  Si no sale, el texto pasa a otro hito y M1 se cierra con flecha, cuadro y undo.
+- En una imagen de unos 15000 píxeles de alto, una flecha que la cruza casi entera hace fallar Copiar y Guardar:
+  `svg` no pinta más de 256 MiB de una vez.
+- Una imagen de más de 16384 píxeles de lado se abriría en blanco, y un texto así de ancho no se vería en
+  pantalla. Visto solo en el código de `ui`.
+- `ș`, `ț`, `Ǻ` y similares pierden de 1 a 3 píxeles arriba o abajo. Las letras del español salen enteras.
+- El hebreo y el árabe saldrían en orden invertido. Visto solo en el código.
+- macOS redondea las esquinas de la ventana y tapa las puntas de abajo de una captura que la llena. El PNG sale entero.
+
+## M1b. Ajustar
+
+Queda: mover, arrastrar y agrandar una anotación ya puesta. Se cierra en `/blueprint:plan`.
 
 ## M2. Acabado
 
@@ -173,6 +186,7 @@ Referencia de la prueba de viabilidad (no comparable todavía): abrir una imagen
 
 ## Pendiente de decidir
 
+- La tipografía definitiva del texto (hoy, Arial Bold del sistema).
 - Licencia.
 - Idioma del README.
 - Cuándo publicar el repo en GitHub.
