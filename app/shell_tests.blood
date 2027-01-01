@@ -129,7 +129,7 @@ test "each request is acknowledged as soon as it is read, and it is what was exp
     provide { std.sys.MemFs, FakeSystem() } {
         let d = new_desk()
         assert d.expecting
-        for line in ["file", "paste", "settings\t1", "open\t/tmp/a.png\t"] {
+        for line in ["file", "paste", "settings\t1", "open\t/tmp/bitemark-5.png\t"] {
             arrive("expect")?
             read_link(mut d, false)
             assert d.expecting && heard_back().is_empty()
@@ -237,7 +237,7 @@ test "a new shortcut is stored once the resident program holds it" {
         assert heard_back() == ["record", "use\tctrl+opt+7"]
         assert d.panel.settings.shortcut == FIRST
         assert !std.sys.Fs.exists("/config/settings")?
-        hear_out(mut d, "held\t1")?
+        hear_out(mut d, "held\t1\t1")?
         assert d.panel.settings.shortcut == NEXT
         assert !d.panel.recording && d.panel.refused == .None
         assert load("/config").shortcut == NEXT
@@ -252,7 +252,7 @@ test "a refused shortcut keeps the old one and keeps recording" {
         do_wishes(mut d)
         press_next(mut d)
         do_wishes(mut d)
-        hear_out(mut d, "held\t0")?
+        hear_out(mut d, "held\t0\t1")?
         assert d.panel.settings.shortcut == FIRST
         assert d.panel.recording
         assert d.panel.refused == .Some(.NotRegistered)
@@ -273,9 +273,9 @@ test "the answer to a Listen is not taken for the one to the Use after it" {
         do_wishes(mut d)
         press_next(mut d)
         do_wishes(mut d)
-        hear_out(mut d, "held\t0")?
+        hear_out(mut d, "held\t0\t1")?
         assert !d.panel.recording && d.panel.settings.shortcut == FIRST
-        hear_out(mut d, "held\t1")?
+        hear_out(mut d, "held\t1\t1")?
         assert d.panel.settings.shortcut == NEXT
     }
 }
@@ -289,7 +289,7 @@ test "a shortcut that cannot be stored holds for the session" {
         do_wishes(mut d)
         press_next(mut d)
         do_wishes(mut d)
-        hear_out(mut d, "held\t1")?
+        hear_out(mut d, "held\t1\t1")?
         assert d.panel.settings.shortcut == NEXT
         assert d.panel.refused == .Some(.NotStored)
         assert heard_back().contains("keep\tctrl+opt+7\tshow+copy\t")
@@ -536,25 +536,25 @@ test "the Settings screen records a shortcut through its window" {
 test "a hotkey that is not held is told each time Settings opens, and after a cancel" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory, FakeSystem() } {
         let d = new_desk()
-        hear_out(mut d, "held\t0")?
+        hear_out(mut d, "held\t0\t1")?
         assert open_settings(mut d, true)
         assert d.panel.refused == .Some(.NotRegistered)
         step(mut d, .Closed(.Settings))
         do_wishes(mut d)
-        hear_out(mut d, "held\t0")?
+        hear_out(mut d, "held\t0\t1")?
         assert open_settings(mut d, true)
         assert d.panel.refused == .Some(.NotRegistered)
         step(mut d, .Panel(.Record))
         do_wishes(mut d)
         step(mut d, .Panel(.Record))
         do_wishes(mut d)
-        hear_out(mut d, "held\t0")?
+        hear_out(mut d, "held\t0\t1")?
         assert d.panel.refused == .Some(.NotRegistered)
         // A folder that is stored does not hide it.
         step(mut d, .Panel(.SystemFolder))
         do_wishes(mut d)
         assert d.panel.refused == .Some(.NotRegistered)
-        hear_out(mut d, "held\t1")?
+        hear_out(mut d, "held\t1\t1")?
         assert d.held
         assert d.panel.refused == .None
     }
@@ -686,7 +686,7 @@ priv fn arrive_capture(path: str, saved: str = "") needs { std.sys.Fs } fails { 
 }
 
 /// The same, once the program runs, with the turns that open the window.
-priv fn open_capture(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, path: str = "/tmp/shot.png", saved: str = "") needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, ui.WindowHost, System } fails { std.sys.IoError } {
+priv fn open_capture(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, path: str = "/tmp/bitemark-1.png", saved: str = "") needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, ui.WindowHost, System } fails { std.sys.IoError } {
     arrive_capture(path, saved)?
     step(mut d, .Link)
     spin(mut d, mut runner, 2)
@@ -700,7 +700,7 @@ test "a cancelled capture ends an editor that shows nothing" {
         defer runner.close()
         // Nothing has been said yet, and it waits.
         spin(mut d, mut runner, 2)
-        arrive("held\t1")?
+        arrive("held\t1\t1")?
         arrive("expect")?
         step(mut d, .Link)
         spin(mut d, mut runner, 2)
@@ -718,8 +718,8 @@ test "what was said before the first turn is read in it" {
         let d = new_desk()
         let runner = headless()
         defer runner.close()
-        arrive("held\t0")?
-        arrive_capture("/tmp/shot.png")?
+        arrive("held\t0\t1")?
+        arrive_capture("/tmp/bitemark-1.png")?
         spin(mut d, mut runner, 1)
         assert !d.held
         assert ids(d) == [1]
@@ -739,7 +739,7 @@ test "a capture is shown and its file removed, and then another one" {
         defer runner.close()
         spin(mut d, mut runner, 1)
         open_capture(mut d, mut runner)?
-        assert ids(d) == [1] && !std.sys.Fs.exists("/tmp/shot.png")?
+        assert ids(d) == [1] && !std.sys.Fs.exists("/tmp/bitemark-1.png")?
         assert !d.editors[0].state.saved
         open_capture(mut d, mut runner)?
         assert ids(d) == [1, 2]
@@ -761,12 +761,12 @@ test "a capture that cannot be read is told in an alert, and its file removed" {
         let runner = headless()
         defer runner.close()
         spin(mut d, mut runner, 1)
-        std.sys.Fs.write("/tmp/broken.png", [1u8, 2u8])?
-        arrive("open\t/tmp/broken.png\t")?
+        std.sys.Fs.write("/tmp/bitemark-4.png", [1u8, 2u8])?
+        arrive("open\t/tmp/bitemark-4.png\t")?
         step(mut d, .Link)
         assert ends(mut d, mut runner)
         assert told() == "That image could not be read.\n"
-        assert !std.sys.Fs.exists("/tmp/broken.png")?
+        assert !std.sys.Fs.exists("/tmp/bitemark-4.png")?
     }
 }
 
@@ -780,7 +780,7 @@ test "a capture that is already saved is not saved again until it changes" {
         let runner = headless()
         defer runner.close()
         spin(mut d, mut runner, 1)
-        open_capture(mut d, mut runner, "/tmp/shot.png", "/shots/done.png")?
+        open_capture(mut d, mut runner, "/tmp/bitemark-1.png", "/shots/done.png")?
         assert d.editors[0].state.saved && d.editors[0].state.file == "done.png"
         step(mut d, .Editor { id: 1, msg: .Save })
         spin(mut d, mut runner, 1)
@@ -801,7 +801,7 @@ test "once the resident program is gone what is open stays and it is not read ag
         d.link = bitemark.platform.link_of(7)
         assert watched(d) == 7
         std.sys.Fs.write("/gone", [1u8])?
-        arrive_capture("/tmp/shot.png")?
+        arrive_capture("/tmp/bitemark-1.png")?
         read_link(mut d, false)
         assert d.alone && !d.expecting
         // A closed descriptor is always ready.
@@ -857,8 +857,8 @@ test "a Use without its answer keeps the program alive until it is stored" {
         do_wishes(mut d)
         step(mut d, .Closed(.Settings))
         spin(mut d, mut runner, 2)
-        arrive("held\t1")?
-        arrive("held\t1")?
+        arrive("held\t1\t1")?
+        arrive("held\t1\t1")?
         step(mut d, .Link)
         assert ends(mut d, mut runner)
         assert load("/config").shortcut == NEXT
@@ -1291,7 +1291,7 @@ test "a Cmd+Q that comes with a capture waits for it to be shown" {
         open_capture(mut d, mut runner)?
         let _ = heard_back()
         // Quit comes before the wake of the descriptor.
-        arrive_capture("/tmp/second.png")?
+        arrive_capture("/tmp/bitemark-2.png")?
         step(mut d, .Quit)
         step(mut d, .Link)
         spin(mut d, mut runner, 1)
@@ -1312,7 +1312,7 @@ test "a quit of the resident program that comes with a capture is refused" {
         let runner = headless()
         defer runner.close()
         arrive("expect")?
-        arrive_capture("/tmp/first.png")?
+        arrive_capture("/tmp/bitemark-3.png")?
         arrive("quit")?
         spin(mut d, mut runner, 1)
         assert heard_back() == ["got", "stay"]
@@ -1328,7 +1328,7 @@ test "a quit before the window of a capture is shown is refused" {
         let runner = headless()
         defer runner.close()
         spin(mut d, mut runner, 1)
-        arrive_capture("/tmp/shot.png")?
+        arrive_capture("/tmp/bitemark-1.png")?
         step(mut d, .Link)
         spin(mut d, mut runner, 1)
         assert !d.editors[0].ready
@@ -1349,7 +1349,7 @@ test "a capture that arrives during a file dialog is not lost to a quit of the s
         spin(mut d, mut runner, 1)
         // The dialog is cancelled, and the read after it finds the capture.
         d.jobs.push(.OpenFile)
-        arrive_capture("/tmp/shot.png")?
+        arrive_capture("/tmp/bitemark-1.png")?
         step(mut d, .Quit)
         spin(mut d, mut runner, 1)
         assert heard_back() == ["got", "stay"]
@@ -1448,5 +1448,53 @@ test "the Dock icon goes off right away when the last window closes after its sa
         spin(mut d, mut runner, 1)
         assert std.perf.now_ns() - before < 2000000000
         assert d.docked == .Some(false)
+    }
+}
+
+test "the editor reads and removes a capture, and no other file that it is told to" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)
+        open_capture(mut d, mut runner)?
+        assert ids(d) == [1] && !std.sys.Fs.exists("/tmp/bitemark-1.png")?
+        let _ = heard_back()
+        assert told() == ""
+        std.sys.Fs.make_dir_all("/docs")?
+        std.sys.Fs.make_dir_all("/tmp/sub")?
+        for path in ["/docs/report.pdf", "/tmp/sub/bitemark-7.png", "/tmp/sub/../bitemark-8.png"] {
+            // A picture that could be read, where the last path leads.
+            let file = if path.contains("..") { "/tmp/bitemark-8.png" } else { path }
+            std.sys.Fs.write(file, std.sys.Fs.read("/png")?)?
+            arrive("open\t$path\t")?
+            step(mut d, .Link)
+            spin(mut d, mut runner, 2)
+            assert heard_back() == ["got"]
+            assert std.sys.Fs.exists(file)?
+            assert ids(d) == [1]
+            // Each one is told as an image that could not be read.
+            assert told().lines().len() == 1
+            std.sys.Fs.remove("/told")?
+        }
+    }
+}
+
+test "Cmd+, in an editor opened for a file shows the permission row when it is missing" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/png"]))
+        arrive("held\t1\t0")?
+        arrive("file")?
+        step(mut d, .Link)
+        spin(mut d, mut runner, 3)
+        assert ids(d) == [1] && !d.settings_open
+        step(mut d, .OpenSettings)
+        spin(mut d, mut runner, 2)
+        assert d.settings_open && !d.panel.allowed
     }
 }

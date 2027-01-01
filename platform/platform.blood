@@ -405,6 +405,32 @@ pub fn set_login(on: bool) needs { Native } fails { Error } {
     }
 }
 
+const CAPTURE_HEAD: str = "bitemark-"
+
+const CAPTURE_TAIL: str = ".png"
+
+/// Always an absolute path: an empty or relative `TMPDIR` would point into the working directory.
+priv fn capture_folder(tmpdir: Option<str>) -> str {
+    let set = tmpdir ?? "/tmp"
+    if set.starts_with("/") { set.clone() } else { "/tmp" }
+}
+
+priv fn capture_path(tmpdir: Option<str>, stamp: u64) -> str {
+    std.path.join(capture_folder(tmpdir), "$CAPTURE_HEAD$stamp$CAPTURE_TAIL")
+}
+
+/// Whether `path` is spelled as the file of a capture: directly in the temporary folder, with a name
+/// that `capture_path` gives. Nothing else may be read or removed on the word of another process.
+pub fn is_capture_file(path: str) -> bool needs { std.sys.Env } {
+    let head = std.path.join(capture_folder(std.sys.Env.var("TMPDIR")), CAPTURE_HEAD)
+    if !path.starts_with(head) || !path.ends_with(CAPTURE_TAIL) { return false }
+    let end = path.len() - CAPTURE_TAIL.len()
+    for i in head.len()..end {
+        if !std.text.is_ascii_digit(path.byte(i)) { return false }
+    }
+    end > head.len()
+}
+
 /// The folder where the system saves captures. It may not exist.
 pub fn captures_folder() -> str needs { std.sys.Process, std.sys.Env } {
     match std.os.target() {

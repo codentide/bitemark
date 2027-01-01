@@ -82,13 +82,6 @@ priv fn verdict(status: std.sys.Exit, has_file: bool, stderr: str) -> Verdict {
     }
 }
 
-/// Always an absolute path: an empty or relative `TMPDIR` would point into the working directory.
-priv fn capture_path(tmpdir: Option<str>, stamp: u64) -> str {
-    let set = tmpdir ?? "/tmp"
-    let dir = if set.starts_with("/") { set.clone() } else { "/tmp" }
-    std.path.join(dir, "bitemark-$stamp.png")
-}
-
 /// Reads the capture and removes the file. No file means the user cancelled.
 priv fn take_capture(path: str) -> Capture needs { std.sys.Fs } fails { Error } {
     // The file is a picture of the screen: no failure may leave it behind.

@@ -14,8 +14,8 @@ test "each message to the editor is a line, and reads back" {
         (.Paste, "paste"),
         (.Settings { allowed: true }, "settings\t1"),
         (.Settings { allowed: false }, "settings\t0"),
-        (.Held(true), "held\t1"),
-        (.Held(false), "held\t0"),
+        (.Held { held: true, allowed: false }, "held\t1\t0"),
+        (.Held { held: false, allowed: true }, "held\t0\t1"),
         (.Keep(Settings {}), "keep\tshift+cmd+2\tshow+copy\t"),
         (.Keep(chosen()), "keep\tctrl+opt+b\tshow+copy+save\t/Users/a b/x\ty "),
         (.Quit, "quit"),
@@ -52,7 +52,7 @@ test "each message to the resident is a line, and reads back" {
 }
 
 test "any other line to the editor reads as none" {
-    for line in ["", "got", "Expect", "expect\t", "quit\t1", "open", "open\t/a", "open\t/a\tb.png", "open\t/a\tb\t/c", "settings", "settings\t", "settings\t2", "settings\t1\t", "held", "held\ttrue", "keep", "keep\tshift+cmd+2\tcopy", "keep\tcmd+c\tcopy\t", "keep\tshift+cmd+2\t\t"] {
+    for line in ["", "got", "Expect", "expect\t", "quit\t1", "open", "open\t/a", "open\t/a\tb.png", "open\t/a\tb\t/c", "settings", "settings\t", "settings\t2", "settings\t1\t", "held", "held\ttrue", "held\t1", "held\t1\t", "held\t1\t2", "held\t1\t0\t", "keep", "keep\tshift+cmd+2\tcopy", "keep\tcmd+c\tcopy\t", "keep\tshift+cmd+2\t\t"] {
         assert editor_message(line).is_none()
     }
 }

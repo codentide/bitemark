@@ -124,10 +124,17 @@ priv fn start_editor(mut r: Resident) -> bool needs { Machine } {
     let .Some(link) = Machine.editor_start() else { return false }
     r.link = link
     r.editing = true
-    send_line(mut r, editor_line(.Held(r.holding.is_some())))
+    let held = r.holding.is_some()
+    say_held(mut r, held)
     let settings = duplicate(r.settings)
     send_line(mut r, editor_line(.Keep(move settings)))
     true
+}
+
+/// The editor is told the permission with every answer about the shortcut.
+priv fn say_held(mut r: Resident, held: bool) needs { Machine } {
+    let allowed = Machine.screen_allowed()
+    send_line(mut r, editor_line(.Held { held: held, allowed: allowed }))
 }
 
 priv fn send_pending(mut r: Resident) needs { Machine } {
@@ -166,7 +173,7 @@ priv fn deliver(mut r: Resident, move message: ToEditor) needs { std.sys.Fs, std
 priv fn capture_of(message: ToEditor) -> Option<str> {
     match message {
         .Open { path, .. } => .Some(path.clone()),
-        .Expect | .Cancelled | .OpenFile | .Paste | .Settings { .. } | .Held(_) | .Keep(_) | .Quit => .None,
+        .Expect | .Cancelled | .OpenFile | .Paste | .Settings { .. } | .Held { .. } | .Keep(_) | .Quit => .None,
     }
 }
 
@@ -193,16 +200,44 @@ priv fn awaits_file(r: Resident) -> bool {
     false
 }
 
+/// How many names are tried when another program takes them before the copy is there.
+const NAME_TRIES: u64 = 3
+
+priv fn copy_over(path: str, target: str, overwrite: std.sys.CopyOverwrite) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let options = std.sys.CopyOptions { overwrite: overwrite, mode: .Default }
+    let _ = std.sys.Fs.copy_file_with(path, target, options)?
+}
+
+/// False when the name turns out to be taken. The copy shows up under its name only when it is whole.
+priv fn copy_new(path: str, target: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        copy_over(path, target, .FailIfExists)?
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            // Some volumes, such as exFAT ones, cannot refuse to replace a file: there the name is
+            // asked again before a copy that could.
+            let taken = kind == .Exists || std.sys.Fs.exists(target)?
+            if !taken { copy_over(path, target, .Replace)? }
+            !taken
+        }
+    }
+}
+
 /// Writes a copy of the capture in the folder of the settings, or in the one of the system, and
-/// returns its path.
+/// returns its path. It never writes over a file that was there.
 priv fn stored_copy(r: Resident, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
     let folder = if r.settings.folder.is_empty() { bitemark.platform.captures_folder() } else { r.settings.folder.clone() }
     try {
-        let target = free_path(folder, file_name(now()))?
-        // The copy shows up under its name only when it is whole.
-        let options = std.sys.CopyOptions { overwrite: .FailIfExists, mode: .Default }
-        let _ = std.sys.Fs.copy_file_with(path, target, options)?
-        .Some(target.clone())
+        let stored: Option<str> = .None
+        for _ in 0..NAME_TRIES {
+            let target = free_path(folder, file_name(now()))?
+            if copy_new(path, target)? {
+                stored = .Some(target.clone())
+                break
+            }
+        }
+        stored
     } catch { std.sys.IoError { .. } => .None }
 }
 
@@ -217,8 +252,8 @@ priv fn sweep(mut r: Resident) -> (bool, bool) needs { std.sys.Fs, std.sys.Clock
             waiting.push(Named { path: file.path.clone(), safe: file.safe })
             continue
         }
-        // Most of them are gone: the editor removes what it reads.
-        if !is_there(file.path) { continue }
+        // Only a capture is removed. Most of them are gone: the editor removes what it reads.
+        if !bitemark.platform.is_capture_file(file.path) || !is_there(file.path) { continue }
         if !file.safe {
             if stored_copy(r, file.path).is_none() {
                 failed = true
@@ -388,7 +423,8 @@ priv fn from_editor(mut r: Resident, move message: ToResident) needs { std.sys.F
         }
         .Listen => {
             hold_wanted(mut r)
-            send_line(mut r, editor_line(.Held(r.holding.is_some())))
+            let held = r.holding.is_some()
+            say_held(mut r, held)
         }
         .Use(next) => {
             let accepted = Machine.hold(next)
@@ -398,7 +434,7 @@ priv fn from_editor(mut r: Resident, move message: ToResident) needs { std.sys.F
             } else {
                 hold_wanted(mut r)
             }
-            send_line(mut r, editor_line(.Held(accepted)))
+            say_held(mut r, accepted)
         }
         .Keep(settings) => {
             r.settings = move settings

@@ -5,7 +5,7 @@ namespace bitemark.app
 
 /// What the editor is told. `saved` is empty or absolute, and `path` has no tab. `Keep` carries the
 /// settings that hold, whether or not they are stored.
-@derive(Eq) pub enum ToEditor { Expect, Cancelled, Open { path: str, saved: str }, OpenFile, Paste, Settings { allowed: bool }, Held(bool), Keep(Settings), Quit }
+@derive(Eq) pub enum ToEditor { Expect, Cancelled, Open { path: str, saved: str }, OpenFile, Paste, Settings { allowed: bool }, Held { held: bool, allowed: bool }, Keep(Settings), Quit }
 
 /// What the editor answers.
 @derive(Eq) pub enum ToResident { Got, Record, Listen, Use(Shortcut), Keep(Settings), Stay, Quit }
@@ -18,7 +18,7 @@ pub fn editor_line(m: ToEditor) -> str {
         .OpenFile => "file",
         .Paste => "paste",
         .Settings { allowed } => "settings\t${written_flag(allowed)}",
-        .Held(held) => "held\t${written_flag(held)}",
+        .Held { held, allowed } => "held\t${written_flag(held)}\t${written_flag(allowed)}",
         .Keep(s) => written_keep(s),
         .Quit => "quit",
     }
@@ -47,8 +47,10 @@ pub fn editor_message(line: str) -> Option<ToEditor> {
             .Some(.Settings { allowed: allowed })
         }
         "held" => {
-            let .Some(held) = read_flag(rest) else { return .None }
-            .Some(.Held(held))
+            let .Some((first, second)) = split_tab(rest) else { return .None }
+            let .Some(held) = read_flag(first) else { return .None }
+            let .Some(allowed) = read_flag(second) else { return .None }
+            .Some(.Held { held: held, allowed: allowed })
         }
         "keep" => {
             let .Some(settings) = read_keep(rest) else { return .None }

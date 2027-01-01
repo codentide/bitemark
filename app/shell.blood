@@ -469,7 +469,12 @@ priv fn decoded(mut d: Desk, png: [u8]) -> Option<image.Image> needs { std.sys.S
 }
 
 /// The capture that the resident program left in the file `path`, which is removed.
-priv fn received_image(mut d: Desk, path: str) -> Option<image.Image> needs { std.sys.Fs, std.sys.Stdio } {
+priv fn received_image(mut d: Desk, path: str) -> Option<image.Image> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    // Any program can start an editor and send it lines: it touches nothing but captures.
+    if !bitemark.platform.is_capture_file(path) {
+        complain(mut d, .Image, "the image could not be opened")
+        return .None
+    }
     let read: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None }
     // It is a picture of the screen: it goes whatever happens.
     std.sys.Fs.remove(path) ?? ()
@@ -617,7 +622,10 @@ priv fn obey(mut d: Desk, move message: ToEditor, late: bool) needs { std.sys.Fs
             d.allowed = allowed
             ask(mut d, .OpenSettings)
         }
-        .Held(held) => answered(mut d, held),
+        .Held { held, allowed } => {
+            d.allowed = allowed
+            answered(mut d, held)
+        }
         .Keep(settings) => {
             d.panel.settings = move settings
             follow(mut d)

@@ -123,7 +123,7 @@ test "a refused shortcut at start opens Settings" {
         // The editor says nothing, the menu quits and the editor goes.
         let r = resident(.En, "/config")
         serve(mut r)?
-        assert logged() == ["reside", "menu ⇧⌘2", "hold 19", "start", "say held\t0", "say settings\t1", "say quit", "hold 19"]
+        assert logged() == ["reside", "menu ⇧⌘2", "hold 19", "start", "say held\t0\t1", "say settings\t1", "say quit", "hold 19"]
         assert r.done
     }
 }
@@ -144,7 +144,7 @@ test "without the permission it is asked for, and Settings opens without a captu
         std.sys.Fs.write("/no-screen", [1u8])?
         let r = running()
         hotkey(mut r)
-        assert logged() == ["ask for the screen", "start", "say held\t1", "say settings\t0"]
+        assert logged() == ["ask for the screen", "start", "say held\t1\t0", "say settings\t0"]
         assert left()? == 0
     }
 }
@@ -155,7 +155,7 @@ test "the editor starts before the capture, and the picture is copied before it 
         let r = running()
         hotkey(mut r)
         // Nothing ever comes from the editor.
-        assert logged() == ["start", "say held\t1", "copy PNG", "bite", "say open\tPNG\t", "forget"]
+        assert logged() == ["start", "say held\t1\t1", "copy PNG", "bite", "say open\tPNG\t", "forget"]
         assert left()? == 1
         pick(mut r, .Screen)
         assert logged() == ["say expect", "copy PNG", "bite", "say open\tPNG\t", "forget"]
@@ -170,7 +170,7 @@ test "a cancelled capture is said to the editor that was waiting for it" {
         std.sys.Fs.write("/cancel", [1u8])?
         let r = running()
         hotkey(mut r)
-        assert logged() == ["start", "say held\t1", "say cancelled", "forget"]
+        assert logged() == ["start", "say held\t1\t1", "say cancelled", "forget"]
         // Without Show no editor was started.
         let hidden = running(false)
         hotkey(mut hidden)
@@ -185,7 +185,7 @@ test "a capture that fails is told, and leaves no file" {
         std.sys.Fs.write("/fail", [1u8])?
         let r = running()
         hotkey(mut r)
-        assert logged() == ["start", "say held\t1", "say cancelled", "tell The screen could not be captured.", "forget"]
+        assert logged() == ["start", "say held\t1\t1", "say cancelled", "tell The screen could not be captured.", "forget"]
         assert left()? == 0
     }
 }
@@ -215,7 +215,7 @@ test "the copy goes to the folder of the settings, and its path is said" {
         let r = running(true, true, true)
         r.settings.folder = "/mine"
         hotkey(mut r)
-        assert logged() == ["start", "say held\t1", "copy PNG", "bite", "say open\tPNG\t/mine/Bitemark 1970-01-01 00.00.00.png", "forget"]
+        assert logged() == ["start", "say held\t1\t1", "copy PNG", "bite", "say open\tPNG\t/mine/Bitemark 1970-01-01 00.00.00.png", "forget"]
         assert stored()? == 0
         // The folder of the system is asked at that moment.
         r.settings.folder = ""
@@ -232,7 +232,7 @@ test "a copy that fails opens the editor also without Show, and is told" {
         std.sys.Fs.write("/no-copy", [1u8])?
         let r = running(false)
         hotkey(mut r)
-        assert logged() == ["copy PNG", "start", "say held\t1", "say open\tPNG\t", "tell The capture could not be copied.", "forget", "forget"]
+        assert logged() == ["copy PNG", "start", "say held\t1\t1", "say open\tPNG\t", "tell The capture could not be copied.", "forget", "forget"]
         assert left()? == 1
         // With the other one done the icon bites all the same.
         let both = running(false, true, true)
@@ -254,7 +254,7 @@ test "a save that fails leaves no file with the final name, opens the editor and
         prepare()?
         let r = running(false, false, true)
         provide { NoRoom() } { hotkey(mut r) }
-        assert logged() == ["start", "say held\t1", "say open\tPNG\t", "tell The capture could not be saved.", "forget", "forget"]
+        assert logged() == ["start", "say held\t1\t1", "say open\tPNG\t", "tell The capture could not be saved.", "forget", "forget"]
         assert stored()? == 0 && left()? == 1
     }
 }
@@ -263,7 +263,7 @@ test "the entries for a file, the clipboard and Settings start the editor and sa
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
         let r = running()
         pick(mut r, .OpenFile)
-        assert logged() == ["start", "say held\t1", "say file"]
+        assert logged() == ["start", "say held\t1\t1", "say file"]
         // One that is still without its answer is not asked again.
         pick(mut r, .OpenFile)
         pick(mut r, .Clipboard)
@@ -298,7 +298,7 @@ test "recording lets the shortcut go, and a Use, a Listen and a Keep follow each
         assert logged() == ["release"]
         assert r.holding.is_none()
         hears(mut r, ["use\tctrl+opt+7", "listen", "keep\tctrl+opt+7\tcopy\t/mine"])
-        assert logged() == ["hold 26", "say held\t1", "hold 26", "say held\t1", "menu ⌃⌥7"]
+        assert logged() == ["hold 26", "say held\t1\t1", "hold 26", "say held\t1\t1", "menu ⌃⌥7"]
         assert r.settings.folder == "/mine" && r.settings.after == After { show: false }
         // Settings with another shortcut hold it.
         hears(mut r, ["keep\tshift+cmd+2\tcopy\t"])
@@ -313,7 +313,7 @@ test "a refused Use brings the old shortcut back" {
         pick(mut r, .Settings)
         let _ = logged()
         hears(mut r, ["got", "record", "use\tctrl+opt+7"])
-        assert logged() == ["release", "hold 26", "hold 19", "say held\t0"]
+        assert logged() == ["release", "hold 26", "hold 19", "say held\t0\t1"]
         assert r.holding == .Some(FIRST) && r.settings.shortcut == FIRST
     }
 }
@@ -323,7 +323,7 @@ test "a new editor is told first whether the shortcut is held" {
         let r = running()
         r.holding = .None
         pick(mut r, .Clipboard)
-        assert logged() == ["start", "say held\t0", "say paste"]
+        assert logged() == ["start", "say held\t0\t1", "say paste"]
     }
 }
 
@@ -336,7 +336,7 @@ test "an editor that goes before its got is replaced once, and then the capture 
         pick(mut r, .Clipboard)
         let _ = logged()
         editor_ends(mut r)?
-        assert logged() == ["start", "say held\t1", "say open\tPNG\t", "say paste"]
+        assert logged() == ["start", "say held\t1\t1", "say open\tPNG\t", "say paste"]
         assert left()? == 1 && stored()? == 0
         editor_ends(mut r)?
         assert logged() == ["tell The editor could not be opened. The capture is saved in your folder.", "forget"]
@@ -353,7 +353,7 @@ test "a new editor that takes something is replaced too" {
         editor_ends(mut r)?
         let _ = logged()
         editor_ends(mut r, ["got"])?
-        assert logged() == ["start", "say held\t1", "say settings\t1"]
+        assert logged() == ["start", "say held\t1\t1", "say settings\t1"]
     }
 }
 
@@ -463,7 +463,7 @@ test "Cmd+Q in the editor during a capture gives the capture to a new editor, an
         let _ = logged()
         // Said while the capture ran, and read after it.
         editor_ends(mut r, ["quit"])?
-        assert logged() == ["start", "say held\t1", "say open\tPNG\t"]
+        assert logged() == ["start", "say held\t1\t1", "say open\tPNG\t"]
         assert !r.done && !r.quitting && left()? == 1
     }
 }
@@ -501,7 +501,7 @@ test "a new editor is told, after Held, the settings that hold" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
         let r = running()
         pick(mut r, .Clipboard)
-        assert text_of("/log") == "start\nsay held\t1\nsay keep\tshift+cmd+2\tshow+copy\t\nsay paste\n"
+        assert text_of("/log") == "start\nsay held\t1\t1\nsay keep\tshift+cmd+2\tshow+copy\t\nsay paste\n"
         // The editor could not store them, and passes them on all the same.
         hears(mut r, ["got", "keep\tctrl+opt+7\tcopy+save\t/mine"])
         editor_ends(mut r)?
@@ -573,7 +573,7 @@ test "a Keep does not take the shortcut back while another one is being recorded
         assert logged() == ["menu ⌃⌥7"]
         assert r.holding.is_none()
         hears(mut r, ["listen"])
-        assert logged() == ["hold 26", "say held\t1"]
+        assert logged() == ["hold 26", "say held\t1\t1"]
     }
 }
 
@@ -601,5 +601,87 @@ test "what waits to be written to the editor is flushed after reading it" {
         assert text_of("/flushed") == "f\n"
         editor_ends(mut r)?
         assert text_of("/flushed") == "f\n"
+    }
+}
+
+/// A volume that cannot refuse to replace a file, as exFAT ones cannot.
+priv layer NoExclusive(): std.sys.Fs needs { std.sys.Fs } {
+    fn copy_file_with(r#from: str, to: str, opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        if opts.overwrite == .FailIfExists { fail std.sys.IoError { kind: .Other { code: 45 }, path: to.clone() } }
+        std.sys.Fs.copy_file_with(r#from, to, opts)?
+    }
+    ..
+}
+
+/// A disk where another program takes the first name before the copy is there. With `exclusive` the
+/// copy says so, and without it the volume cannot tell.
+priv layer TakenMeanwhile(exclusive: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn copy_file_with(r#from: str, to: str, opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        let first = !std.sys.Fs.exists("/raced")?
+        if first {
+            std.sys.Fs.write("/raced", [1u8])?
+            std.sys.Fs.write(to, [7u8])?
+        }
+        if opts.overwrite == .FailIfExists {
+            let kind: std.sys.IoKind = if !exclusive { .Other { code: 45 } } else if first { .Exists } else { .Other { code: 0 } }
+            if !exclusive || first { fail std.sys.IoError { kind: kind, path: to.clone() } }
+        }
+        std.sys.Fs.copy_file_with(r#from, to, opts)?
+    }
+    ..
+}
+
+test "a volume without exclusive rename still gets the saved capture" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running(false, false, true)
+        provide { NoExclusive() } {
+            hotkey(mut r)
+            hotkey(mut r)
+        }
+        assert logged() == ["bite", "forget", "bite", "forget"]
+        assert stored()? == 2 && left()? == 0
+    }
+}
+
+test "a name that is taken meanwhile is not written over, and the next one is used" {
+    for exclusive in [true, false] {
+        provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+            prepare()?
+            let r = running(false, false, true)
+            provide { TakenMeanwhile(exclusive) } { hotkey(mut r) }
+            assert std.sys.Fs.read(COPY_NAME)? == [7u8]
+            assert stored()? == 2 && left()? == 0
+            assert logged() == ["bite", "forget"]
+        }
+    }
+}
+
+test "every answer about the shortcut says the permission" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        std.sys.Fs.write("/no-screen", [1u8])?
+        let r = running()
+        pick(mut r, .Clipboard)
+        assert logged() == ["start", "say held\t1\t0", "say paste"]
+        std.sys.Fs.remove("/no-screen")?
+        hears(mut r, ["got", "listen"])
+        assert logged() == ["hold 19", "say held\t1\t1"]
+        std.sys.Fs.write("/no-screen", [1u8])?
+        hears(mut r, ["use\tctrl+opt+7"])
+        assert logged() == ["hold 26", "say held\t1\t0"]
+    }
+}
+
+test "the resident removes nothing but captures of what it named to an editor" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        std.sys.Fs.make_dir_all("/docs")?
+        std.sys.Fs.write("/docs/report.pdf", [1u8])?
+        let r = running()
+        r.files.push(Named { path: "/docs/report.pdf", safe: true })
+        r.files.push(Named { path: "/docs/report.pdf", safe: false })
+        pick(mut r, .Quit)
+        assert r.done && std.sys.Fs.exists("/docs/report.pdf")?
+        assert stored()? == 0 && logged().is_empty()
     }
 }

@@ -930,3 +930,21 @@ test "a failed capture file is removed" {
         assert !std.sys.Fs.exists(shot_path(calls()?[0], "-i "))?
     }
 }
+
+test "only a file spelled as a capture in the temporary folder is one" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("TMPDIR", "/var/t/")
+        assert is_capture_file(capture_path(.Some("/var/t/"), 7))
+        assert is_capture_file("/var/t/bitemark-1893456000123456789.png")
+        for path in [
+            "", "bitemark-7.png", "/var/t/report.pdf", "/home/a/report.pdf", "/home/a/bitemark-7.png", "/tmp/bitemark-7.png", "/var/x/bitemark-7.png",
+            "/var/t/sub/bitemark-7.png", "/var/t/../bitemark-7.png", "/var/t/x/../bitemark-7.png", "/var/t//bitemark-7.png",
+            "/var/t/bitemark-1/../../etc/a.png", "/var/t/bitemark-.png", "/var/t/bitemark-7x.png", "/var/t/bitemark--7.png",
+            "/var/t/bitemark-7.png.pdf", "/var/t/bitemark-7.PNG", "/var/t/Bitemark-7.png", "/var/t/bitemark-7",
+        ] {
+            assert !is_capture_file(path)
+        }
+        std.sys.Env.TestControl.set("TMPDIR", "relative")
+        assert is_capture_file("/tmp/bitemark-7.png") && !is_capture_file("relative/bitemark-7.png")
+    }
+}
