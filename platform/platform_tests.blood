@@ -90,7 +90,7 @@ test "the whole screen is captured without a selection" {
     }
 }
 
-test "a delayed capture waits and then selects an area" {
+test "a delayed capture waits and then takes the whole screen" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeRun(0, true, "") } {
         std.sys.Env.TestControl.set("TMPDIR", "/t")
         std.sys.Fs.make_dir_all("/t")?
@@ -98,7 +98,7 @@ test "a delayed capture waits and then selects an area" {
         let run = calls()?
         assert run.len() == 2
         assert run[0] == "/bin/sleep 3"
-        let _ = shot_path(run[1], "-i ")
+        let _ = shot_path(run[1], "")
     }
 }
 

@@ -5,7 +5,7 @@ pub enum Capture { Taken { png: Vec<u8> }, Cancelled }
 
 @derive(Eq) pub enum Error { Unsupported, Failed { message: str } }
 
-/// What to take a picture of: a selected area, the whole screen, or an area after a few seconds.
+/// What to take a picture of: a selected area, the whole screen, or the whole screen after a few seconds.
 @derive(Copy, Eq) pub enum Shot { Area, Screen, Delayed }
 
 /// An entry of the menu of the menu bar.

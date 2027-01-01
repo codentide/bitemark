@@ -97,8 +97,8 @@ priv fn take_capture(path: str) -> Capture needs { std.sys.Fs } fails { Error } 
 /// The arguments of `screencapture` that go before the file.
 priv fn shot_args(shot: Shot) -> Vec<str> {
     match shot {
-        .Area | .Delayed => ["-i"],
-        .Screen => [],
+        .Area => ["-i"],
+        .Screen | .Delayed => [],
     }
 }
 

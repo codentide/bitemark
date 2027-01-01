@@ -188,7 +188,7 @@ Decidido por Marco:
 - El atajo de fábrica es `⇧⌘2` y se cambia en Ajustes. Lleva dos teclas modificadoras o más.
 - Las capturas van a la carpeta que usa macOS, o a la que se elija. Cada guardado crea un archivo nuevo con fecha y hora.
 - El ícono de la barra de menú es la ventana con colmillos. El Dock aparece solo con una ventana abierta.
-- El menú trae área, pantalla completa, demora de 3 segundos, abrir archivo, portapapeles, inicio de sesión, Ajustes y salir.
+- El menú trae área, pantalla completa, pantalla completa a los 3 segundos, abrir archivo, portapapeles, inicio de sesión, Ajustes y salir.
 - Cada captura abre su propia ventana.
 - La barra de abajo muestra tamaño, zoom, si está guardado y los atajos.
 - Se firma con un certificado local, para no dar el permiso en cada compilación.
