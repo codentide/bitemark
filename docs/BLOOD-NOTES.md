@@ -183,6 +183,10 @@ are added when the milestone is verified.
 - `Scene.input_with` refuses a callback that changes a local. Pass a test struct as the app, and change its field.
 - Only the body of `main` or of a `test` can `provide { std.sys.Host }`: a helper declares `needs`.
 - `blood test` prints its failures to stderr.
+- `blood test` reuses the verdicts it has: to look for a test that fails at times, set `BLOOD_NO_VERDICT_CACHE=1`.
+- `dbg(x)` needs `std.Show`, and an enum without it makes `blood test` refuse the test. Print `x == .Variant`.
+- To drive the real window without a mouse, as with the screen locked, a copy can post its own `NSEvent`s with
+  `[NSApp postEvent:atStart:]`: `ui` reads them from the queue. `read_pixels` in each turn gives the frames of a film.
 
 **Not proven on a real system yet**
 
