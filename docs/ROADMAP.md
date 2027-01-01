@@ -180,22 +180,47 @@ Por decidir: cuántos fondos trae y cuál va por defecto.
 
 ## M3. MVP
 
-Queda: `Bitemark.app`, que vive en segundo plano y captura con un atajo global, sin terminal.
+Queda: `Bitemark.app`, que vive en la barra de menú y captura con un atajo global, sin terminal. Se hizo antes que M1b y M2.
+
+Decidido por Marco:
+
+- El atajo de fábrica es `⇧⌘2` y se cambia en Ajustes. Lleva dos teclas modificadoras o más.
+- Las capturas van a la carpeta que usa macOS, o a la que se elija. Cada guardado crea un archivo nuevo con fecha y hora.
+- El ícono de la barra de menú es la ventana con colmillos. El Dock aparece solo con una ventana abierta.
+- El menú trae área, pantalla completa, demora de 3 segundos, abrir archivo, portapapeles, inicio de sesión, Ajustes y salir.
+- Cada captura abre su propia ventana.
+- La barra de abajo muestra tamaño, zoom, si está guardado y los atajos.
+- Se firma con un certificado local, para no dar el permiso en cada compilación.
+
+Decidido al construir:
+
+- Si un guardado falla, la ventana no se cierra ni la app termina hasta que el aviso se haya visto.
+- Una ventana oculta es la dueña del atajo, y dice la densidad de la pantalla antes de abrir un editor.
+- Los errores salen en una alerta. Desde la terminal siguen en `stderr`.
+
+Cómo se arma: `scripts/certificate.sh` una sola vez, y `scripts/app.sh` cada vez. Queda en `build/Bitemark.app`.
 
 Se verifica:
 
-1. Los checks de M2 siguen en verde.
-2. Un comando arma la `.app` y `open` la abre.
+1. Los checks siguen en verde.
+2. `scripts/app.sh` arma la `.app` y `open` la abre.
 3. La `.app` captura varias veces seguidas sin reiniciarse.
 4. Sin permiso de grabación de pantalla, la app lo explica en vez de fallar en silencio.
 5. La tabla contra Shottr está completa, con el método anotado.
 
-Lo prueba Marco: usarla un día entero con el atajo.
+Lo prueba Marco: el permiso real, el atajo desde otra app, cambiar atajo y carpeta, el inicio de sesión, y usarla un día entero.
 
-Fuera: actualizaciones automáticas e ícono en la barra de menú.
+Fuera: actualizaciones automáticas y firma de Apple Developer. Sin ella, macOS avisa al abrir una app descargada.
 
-Por decidir: la combinación del atajo, y si se firma con cuenta de Apple Developer (paga). Sin firma,
-macOS avisa al abrir una app descargada.
+Límites conocidos:
+
+- Con dos pantallas, el editor se abre en la principal, y Pantalla completa quizá captura solo esa.
+- En un teclado que no es QWERTY, el atajo grabado puede caer en otra tecla.
+- Con una ventana abierta, la app se despierta unas 60 veces por segundo: lo hace `ui` cuando hay más de una ventana.
+- Registrar el atajo puede salir bien aunque otra app ya lo use.
+
+Ideas de las preferencias de Shottr, sin aprobar: qué hacer después de capturar (mostrar, copiar, guardar), inicio de sesión
+en Ajustes y guardar a 1x. Con M2, el fondo de las capturas de ventana.
 
 ## Después del MVP
 
@@ -213,8 +238,11 @@ Mismas pruebas, en la misma Mac, varias corridas, reportando la mediana:
 |---|---|---|
 | Del atajo a poder seleccionar | sin medir | sin medir |
 | De la selección al clipboard | sin medir | sin medir |
-| Memoria en espera | sin medir | sin medir |
-| Tamaño de la app | sin medir | sin medir |
+| Memoria en espera | 20 MB | 103 MB |
+| Tamaño de la app | 3,9 MB | 6,6 MB |
+
+Memoria: `footprint`, una sola corrida, 2026-12-31. Bitemark llevaba 6 segundos abierta y Shottr estaba en uso de antes, así que
+no es una comparación pareja. Tamaño: `du -sk`. Los dos tiempos se miden cuando Marco haya probado el atajo.
 
 Referencia de la prueba de viabilidad (no comparable todavía): abrir una imagen de 3456x1944 tarda 159 a 232 ms, guardar el PNG 175 a 195 ms, memoria 113 MB con la imagen cargada, binario 2,7 MB.
 
@@ -223,7 +251,6 @@ Referencia de la prueba de viabilidad (no comparable todavía): abrir una imagen
 - Separación por sistema con `@target`.
 - Compilación en Windows (soporte `experimental` en Blood) y Linux (necesita Vulkan y `wgpu-native`).
 - Clipboard de imágenes de `ui` en Windows.
-- Atajo global sin ícono en la barra de menú.
 - Grabación de pantalla desde Blood.
 - El PNG exportado pierde la resolución (DPI) y el perfil de color: `image.png.encode` solo escribe `IHDR`,
   `IDAT` e `IEND`. Al pegar, una captura Retina podría verse al doble de tamaño. Se comprueba pegando una real.

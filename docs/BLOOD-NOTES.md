@@ -80,7 +80,8 @@ are added when the milestone is verified.
 - The window interpolates straight alpha: a clear pixel with RGB 0, 0, 0 darkens the edges of a scaled image.
   Give clear pixels the color of the drawing.
 - `win.set_logical_size` on an open window does not update the layout by itself: the resize event is held back for
-  changes made from code. At start it works.
+  changes made from code, and `runner.window` goes on telling the old size. Know the size before opening: a hidden window
+  answers `win.window_display()`, with the density and the visible area.
 - `ui.Box.w` is `.Fill` by default: a `col` used as a wrapper inside a `row` takes the free space. Give it `.Fixed`.
 - `ui.Stack` ignores vertical alignment, and `Insets` cannot be negative: -1 counts as 0.
 - An uploaded image is stretched to the size in points it is shown at. Build it at that size times the density of the
@@ -109,6 +110,41 @@ are added when the milestone is verified.
 - `svg` refuses canvases with a side over 32768 or over 256 MiB. `image.png_encode` has its own limit, but only
   after the image exists: check `image.MAX_RASTER_PIXELS` before allocating.
 
+**Several windows, and an app without a terminal**
+
+- `runner.set_quit_policy(.Explicit)` plus a hidden window keep the program alive with nothing on screen. A loop whose first
+  window is hidden needs `runner.wake_now()` before the first `next`, and after every step that waits for a window to open.
+- With more than one window declared, also a hidden one, `runner.next` waits 16 ms at most: about 60 turns a second.
+- The runner gives timers, `shell.fd` and quit to the focused window, or to the first one.
+- `v.scope(key, wrap)` puts the messages of one screen inside those of the app. Inside it the ids start at `ui.key(<key>)`.
+  `Cmds.scope` does not compile around `on`: run it with its own `ui.Cmds.new<Msg>()` and `drain` it.
+- Fonts and images belong to each window: register and upload them again in every new one.
+- `v.on_input` gets keys only while its node has the focus, and `InputKind.Blur` when it loses it. Its closure takes the
+  event by `move`. With Cmd, Opt or Ctrl the key arrives without Shift applied; without them it arrives as `.Text`.
+- `v.key` also fires for the repeats of a key that is held.
+- An alert, a file dialog or a child process stops the loop. What is pressed meanwhile arrives together in the next turn.
+- `ui.desktop.open_url` takes only `https`, `http` and `mailto`. Use `/usr/bin/open` for the rest.
+- `defaults read` prints anything but ASCII as escapes. `plutil -extract <key> raw` prints UTF-8.
+
+**Objective-C and services**
+
+- `c_sources` in `package.blood` compiles a `.m`. Symbols that nothing calls are dropped, so a build that passes does not prove
+  the signature of an `extern service`.
+- A layer cannot implement an `extern service` (`layer_service_mismatch`). To test what calls it, put a `priv service` in front,
+  with one layer for the program and a fake one.
+
+**Language and tests**
+
+- A struct literal in an `if` header needs parentheses: `mods == (ui.Mods {})`.
+- `for c in ['3', '4']` fails with `untyped_literal`: bind the array first, with its type.
+- A slice that outlives its string, and a `const` `str` pushed into a `Vec`, need `.clone()`.
+- Private functions share one namespace across the files of a module, tests included (`duplicate_definition`).
+- `std.sys.Host` already has a `Clock`: a `Fixed` one next to it is `ambiguous_provider`. A test that reaches `eprintln` needs
+  `std.sys.Stdio.Null` or `.Capture`.
+- `Runner.open_headless` drives the whole loop in a test: call `set_idle_wait_ms(0)`. There `window_display` is none.
+- A fake `std.sys.Process` receives every command: look at which one it is before answering.
+- `ui.desktop.MemoryDesktopCtrl.push_open_reply` answers the file dialogs of a test.
+
 **Not proven on a real system yet**
 
-- `ui.Window.register_hotkey` registers a global hotkey. `spikes/hotkey` compiles, but it has not been run.
+- `ui.Window.register_hotkey` registers a global hotkey and answers true in the app. Nobody has pressed it yet.
