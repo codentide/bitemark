@@ -91,6 +91,8 @@ priv fn capture_path(tmpdir: Option<str>, stamp: u64) -> str {
 
 /// Reads the capture and removes the file. No file means the user cancelled.
 priv fn take_capture(path: str) -> Capture needs { std.sys.Fs } fails { Error } {
+    // The file is a picture of the screen: no failure may leave it behind.
+    errdefer std.sys.Fs.remove(path) ?? ()
     try {
         if !std.sys.Fs.exists(path)? { return .Cancelled }
         let png = std.sys.Fs.read(path)?
@@ -117,6 +119,13 @@ priv fn macos_wait() needs { std.sys.Process } fails { Error } {
 }
 
 priv fn macos_capture(shot: Shot) -> Capture needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error } {
+    match macos_capture_file(shot)? {
+        .Cancelled => .Cancelled,
+        .Taken { path } => take_capture(path)?,
+    }
+}
+
+priv fn macos_capture_file(shot: Shot) -> CaptureFile needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error } {
     if shot == .Delayed { macos_wait()? }
     let path = capture_path(std.sys.Env.var("TMPDIR"), std.perf.now_ns())
     // The file is a picture of the screen: no failure may leave it behind.
@@ -131,8 +140,12 @@ priv fn macos_capture(shot: Shot) -> Capture needs { std.sys.Fs, std.sys.Process
         std.sys.IoError { .. } => fail Error.Failed { message: "could not look for the capture file" },
     }
     match verdict(output.status, has_file, output.stderr) {
-        .ReadFile => take_capture(path)?,
-        .Cancel => .Cancelled,
+        .ReadFile if has_file => .Taken { path: path.clone() },
+        .ReadFile | .Cancel => {
+            // No file is expected, but a picture of the screen must not stay by any chance.
+            std.sys.Fs.remove(path) ?? ()
+            .Cancelled
+        }
         .Fail => fail Error.Failed { message: "screencapture failed" },
     }
 }
@@ -144,6 +157,10 @@ priv fn macos_copy_png(png: [u8]) needs { ui.desktop.Host } fails { Error } {
             | ui.desktop.Error.InvalidInput { message }
             | ui.desktop.Error.Failed { message } => fail Error.Failed { message: message.clone() },
     }
+}
+
+priv fn macos_copy_file(path: str) needs { Native } fails { Error } {
+    if Native.copy_file(path) != 0 { fail Error.Failed { message: "could not copy the capture" } }
 }
 
 /// Takes the first entry of the list printed by `defaults read -g AppleLanguages`.
@@ -215,6 +232,58 @@ priv fn choice_of(byte: i32) -> Option<Choice> {
 priv fn macos_menu_next(fd: i32) -> Option<Choice> needs { Native } { choice_of(Native.menu_read(fd)) }
 
 priv fn macos_menu_update(shortcut: str, login: bool) needs { Native } { Native.menu_update(shortcut, login) }
+
+priv fn macos_reside(text: MenuText) needs { Native } fails { Error } {
+    let titles = menu_titles(text)
+    if Native.reside(titles) != 0 { fail Error.Failed { message: "could not add the item to the menu bar" } }
+}
+
+/// What a code of the native queue stands for: 1 to 8 as in the menu, 9 the shortcut, 10 the editor.
+priv fn happening_of(code: i32) -> Happening {
+    if choice_of(code) is .Some(choice) { return .Chosen(choice) }
+    if code == 9 { .Hotkey } else { .Message }
+}
+
+priv fn macos_wait_next() -> Happening needs { Native } { happening_of(Native.wait_next()) }
+
+priv fn macos_forget_late() needs { Native } { Native.forget_late() }
+
+priv fn macos_hold_hotkey(code: u32, mods: ui.Mods) -> bool needs { Native } {
+    Native.hold_hotkey(code, mods.cmd, mods.shift, mods.opt, mods.ctrl)
+}
+
+priv fn macos_release_hotkey() needs { Native } { Native.release_hotkey() }
+
+priv fn macos_bite() needs { Native } { Native.bite() }
+
+priv fn macos_editor_start() -> Option<Link> needs { Native } {
+    let fd = Native.editor_start()
+    if fd < 0 { .None } else { .Some(link_of(fd)) }
+}
+
+priv fn macos_resident_link() -> Link needs { Native } {
+    Native.link_adopt(0)
+    link_of(0)
+}
+
+priv layer NativePipe(): Pipe needs { Native } {
+    fn read(fd: i32, mut buf: [u8]) -> i64 { Native.link_read(fd, mut buf) }
+    fn write(fd: i32, bytes: [u8]) -> i64 { Native.link_write(fd, bytes) }
+    fn wake_writable(fd: i32, on: bool) { Native.link_wake_writable(fd, on) }
+    fn close(fd: i32) { Native.link_close(fd) }
+}
+
+priv fn macos_hear(mut link: Link) -> Heard needs { Native } {
+    provide { NativePipe() } { hear_on(mut link) }
+}
+
+priv fn macos_say(mut link: Link, line: str) -> bool needs { Native } {
+    provide { NativePipe() } { say_on(mut link, line) }
+}
+
+priv fn macos_flush(mut link: Link) -> bool needs { Native } {
+    provide { NativePipe() } { flush_on(mut link) }
+}
 
 priv fn macos_bring_forward() needs { Native } { Native.bring_forward() }
 

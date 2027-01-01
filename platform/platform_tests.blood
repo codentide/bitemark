@@ -1,5 +1,28 @@
 namespace bitemark.platform
 
+/// A disk where a capture cannot be read.
+priv layer UnreadableShot(): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { std.sys.Fs.read("$path.not-there")? }
+    ..
+}
+
+/// A disk that does not show a capture that is there.
+priv layer UnseenShot(): std.sys.Fs needs { std.sys.Fs } {
+    fn exists(path: str) -> bool fails { std.sys.IoError } { !path.ends_with(".png") && std.sys.Fs.exists(path)? }
+    ..
+}
+
+test "a capture that cannot be read leaves no file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/shot.png", [1u8])?
+        provide { UnreadableShot() } {
+            let failed = try take_capture("/shot.png")
+            assert failed is .Err(.Failed { .. })
+        }
+        assert !std.sys.Fs.exists("/shot.png")?
+    }
+}
+
 test "a capture file is read and removed" {
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/shot.png", [1u8, 2u8, 3u8])?
@@ -679,4 +702,231 @@ test "only a program inside an app bundle is bundled" {
     assert bundled("/Applications/Bitemark.app/Contents/MacOS/./bitemark")
     assert !bundled("/Users/me/code/bitemark/bitemark")
     assert !bundled("/Applications/Bitemark.app/Contents/Resources/bitemark")
+}
+
+/// Stands in for the descriptor of a link. `/in` holds what the other end sent, each read of it
+/// ending at a zero byte; once it is empty the other end is gone if `/closed` is there. A write
+/// takes as many bytes as `/room` says into `/out`. `/calls` gets a letter for each read and close.
+priv layer FakePipe(): Pipe needs { std.sys.Fs } {
+    fn read(fd: i32, mut buf: [u8]) -> i64 {
+        note('r')
+        let sent = file_bytes("/in")
+        if sent.is_empty() { return if file_there("/closed") { -1 } else { 0 } }
+        let end: u64 = 0
+        while end < sent.len() && sent[end] != 0 && end < buf.len() {
+            buf[end] = sent[end]
+            end += 1
+        }
+        let used = if end < sent.len() && sent[end] == 0 { end + 1 } else { end }
+        put_file("/in", sent.slice(used, sent.len()))
+        end.to_i64()
+    }
+    fn write(fd: i32, bytes: [u8]) -> i64 {
+        if file_there("/closed") { return -1 }
+        let room = file_bytes("/room")
+        let count = std.num.min(if room.is_empty() { 0u64 } else { room[0].to_u64() }, bytes.len())
+        let out = file_bytes("/out")
+        for i in 0..count { out.push(bytes[i]) }
+        put_file("/out", out)
+        count.to_i64()
+    }
+    fn wake_writable(fd: i32, on: bool) { put_file("/wake", [if on { 1u8 } else { 0u8 }]) }
+    fn close(fd: i32) { note('c') }
+}
+
+priv fn file_there(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+}
+
+priv fn file_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    std.sys.Fs.read(path) catch { std.sys.IoError { .. } => [] }
+}
+
+priv fn put_file(path: str, bytes: Vec<u8>) needs { std.sys.Fs } {
+    std.sys.Fs.write(path, bytes) catch { std.sys.IoError { .. } => return }
+}
+
+priv fn note(call: u8) needs { std.sys.Fs } {
+    let calls = file_bytes("/calls")
+    calls.push(call)
+    put_file("/calls", calls)
+}
+
+/// Adds a chunk that one read will give.
+priv fn arrives(bytes: [u8]) needs { std.sys.Fs } {
+    let sent = file_bytes("/in")
+    for byte in bytes { sent.push(byte) }
+    sent.push(0)
+    put_file("/in", sent)
+}
+
+priv fn heard(mut link: Link) -> str needs { Pipe } {
+    match hear_on(mut link) {
+        .Line(line) => "line $line",
+        .Nothing => "nothing",
+        .Gone => "gone",
+    }
+}
+
+test "a line split across reads is heard whole" {
+    provide { std.sys.MemFs, FakePipe() } {
+        let link = link_of(5)
+        arrives(std.bytes.of_str("Open /t/ñ").view_of())
+        assert heard(mut link) == "nothing"
+        arrives(std.bytes.of_str("andú.png\nGo").view_of())
+        assert heard(mut link) == "line Open /t/ñandú.png"
+        assert heard(mut link) == "nothing"
+        arrives(std.bytes.of_str("t\n").view_of())
+        assert heard(mut link) == "line Got"
+        assert link_fd(link) == 5
+    }
+}
+
+test "two lines of one read are heard one at a time" {
+    provide { std.sys.MemFs, FakePipe() } {
+        let link = link_of(5)
+        arrives(std.bytes.of_str("one\n\ntwo\n").view_of())
+        assert heard(mut link) == "line one"
+        assert heard(mut link) == "line "
+        assert heard(mut link) == "line two"
+        assert file_bytes("/calls") == ['r']
+        assert heard(mut link) == "nothing"
+    }
+}
+
+test "a line that is not UTF-8 is skipped" {
+    provide { std.sys.MemFs, FakePipe() } {
+        let link = link_of(5)
+        arrives([255u8, 254u8, '\n', 'o', 'k', '\n', 0xC3u8, '\n'])
+        assert heard(mut link) == "line ok"
+        assert heard(mut link) == "nothing"
+    }
+}
+
+test "gone comes after the last line, and the descriptor is not touched again" {
+    provide { std.sys.MemFs, FakePipe() } {
+        let link = link_of(5)
+        arrives(std.bytes.of_str("last\nhalf").view_of())
+        put_file("/closed", [])
+        assert heard(mut link) == "line last"
+        assert heard(mut link) == "gone"
+        let calls = file_bytes("/calls")
+        assert calls[calls.len() - 1] == 'c'
+        assert link_fd(link) == -1
+        assert heard(mut link) == "gone"
+        assert !say_on(mut link, "late")
+        assert !flush_on(mut link)
+        assert file_bytes("/calls") == calls
+        assert !file_there("/out")
+    }
+}
+
+test "a line is said whole, with its line break" {
+    provide { std.sys.MemFs, FakePipe() } {
+        let link = link_of(5)
+        put_file("/room", [200u8])
+        assert say_on(mut link, "Held true")
+        assert file_bytes("/out") == std.bytes.of_str("Held true\n")
+        assert file_bytes("/wake") == [0u8]
+    }
+}
+
+test "a line with a line break is not said" {
+    provide { std.sys.MemFs, FakePipe() } {
+        let link = link_of(5)
+        put_file("/room", [200u8])
+        assert !say_on(mut link, "one\ntwo")
+        assert !file_there("/out")
+        assert link.unsent.is_empty()
+    }
+}
+
+test "what does not fit waits in order, and flush sends it" {
+    provide { std.sys.MemFs, FakePipe() } {
+        let link = link_of(5)
+        put_file("/room", [4u8])
+        assert say_on(mut link, "first")
+        assert file_bytes("/wake") == [1u8]
+        put_file("/room", [0u8])
+        assert say_on(mut link, "second")
+        assert file_bytes("/out") == std.bytes.of_str("firs")
+        put_file("/room", [200u8])
+        assert flush_on(mut link)
+        assert file_bytes("/out") == std.bytes.of_str("first\nsecond\n")
+        assert file_bytes("/wake") == [0u8]
+        assert link.unsent.is_empty()
+    }
+}
+
+test "after a write that failed nothing is said, and what had come is still heard" {
+    provide { std.sys.MemFs, FakePipe() } {
+        let link = link_of(5)
+        put_file("/room", [200u8])
+        put_file("/closed", [])
+        assert !say_on(mut link, "Open")
+        assert link.unsent.is_empty()
+        // A write that could work now is not tried.
+        std.sys.Fs.remove("/closed")?
+        assert !say_on(mut link, "Settings")
+        assert !flush_on(mut link)
+        assert !file_there("/out")
+        assert link_fd(link) == 5
+        arrives(std.bytes.of_str("Quit\n").view_of())
+        assert heard(mut link) == "line Quit"
+        put_file("/closed", [])
+        assert heard(mut link) == "gone"
+    }
+}
+
+test "a line of 10,000 bytes arrives whole" {
+    provide { std.sys.MemFs, FakePipe() } {
+        let link = link_of(5)
+        let sent: Vec<u8> = []
+        for i in 0..10000u64 { sent.push('a' + (i % 26).to_u8()) }
+        let long = std.text.from_utf8_slice(sent.view_of())?
+        sent.push('\n')
+        arrives(sent.view_of())
+        assert long.len() == 10000
+        assert heard(mut link) == "line $long"
+        assert heard(mut link) == "nothing"
+    }
+}
+
+test "each code of the queue is what happened" {
+    assert happening_of(1) == .Chosen(.Area)
+    assert happening_of(8) == .Chosen(.Quit)
+    assert happening_of(9) == .Hotkey
+    assert happening_of(10) == .Message
+}
+
+test "a capture file is left for the caller" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeRun(0, true, "") } {
+        std.sys.Env.TestControl.set("TMPDIR", "/t")
+        std.sys.Fs.make_dir_all("/t")?
+        let .Taken { path } = macos_capture_file(.Area)? else { assert false; return }
+        assert path == shot_path(calls()?[0], "-i ")
+        assert std.sys.Fs.read(path)? == [1u8, 2u8, 3u8]
+    }
+}
+
+test "a cancelled capture file leaves nothing" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeRun(0, true, "") } {
+        std.sys.Env.TestControl.set("TMPDIR", "/t")
+        std.sys.Fs.make_dir_all("/t")?
+        // The file is written, and the capture does not see it.
+        provide { UnseenShot() } {
+            assert macos_capture_file(.Screen)? is .Cancelled
+        }
+        assert !std.sys.Fs.exists(shot_path(calls()?[0], ""))?
+    }
+}
+
+test "a failed capture file is removed" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeRun(1, true, "") } {
+        std.sys.Env.TestControl.set("TMPDIR", "/t")
+        std.sys.Fs.make_dir_all("/t")?
+        let failed = try macos_capture_file(.Area)
+        assert failed is .Err(.Failed { .. })
+        assert !std.sys.Fs.exists(shot_path(calls()?[0], "-i "))?
+    }
 }

@@ -35,3 +35,30 @@ priv fn linux_captures_folder() -> str needs { std.sys.Env } { desktop_folder(ho
 priv fn linux_settings_folder() -> str needs { std.sys.Env } { support_folder(home_folder()) }
 
 priv fn linux_in_bundle() -> bool { false }
+
+priv fn linux_capture_file(_shot: Shot) -> CaptureFile fails { Error } { fail Error.Unsupported }
+
+priv fn linux_copy_file(_path: str) fails { Error } { fail Error.Unsupported }
+
+priv fn linux_reside(_text: MenuText) fails { Error } { fail Error.Unsupported }
+
+/// Nothing can ever happen without `reside`, so a loop that asks is told to end.
+priv fn linux_wait_next() -> Happening { .Chosen(.Quit) }
+
+priv fn linux_forget_late() {}
+
+priv fn linux_hold_hotkey(_code: u32, _mods: ui.Mods) -> bool { false }
+
+priv fn linux_release_hotkey() {}
+
+priv fn linux_bite() {}
+
+priv fn linux_editor_start() -> Option<Link> { .None }
+
+priv fn linux_resident_link() -> Link { link_of(-1) }
+
+priv fn linux_hear(_link: Link) -> Heard { .Gone }
+
+priv fn linux_say(_link: Link, _line: str) -> bool { false }
+
+priv fn linux_flush(_link: Link) -> bool { false }

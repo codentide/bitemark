@@ -11,6 +11,9 @@ pub enum Capture { Taken { png: Vec<u8> }, Cancelled }
 /// An entry of the menu of the menu bar.
 @derive(Copy, Eq) pub enum Choice { Area, Screen, Delayed, OpenFile, Clipboard, Login, Settings, Quit }
 
+/// What `wait_next` woke up for: a choice of the menu, the shortcut, or news from the editor.
+@derive(Copy, Eq) pub enum Happening { Chosen(Choice), Hotkey, Message }
+
 /// The titles of the entries of the menu.
 pub struct MenuText {
     pub area: str,
@@ -34,6 +37,104 @@ pub extern service Native {
     fn login_on() -> bool = "bm_login_on"
     fn set_login(on: bool) -> i32 = "bm_set_login"
     fn tell(message: [u8]) = "bm_tell"
+    fn reside(titles: [u8]) -> i32 = "bm_reside"
+    fn wait_next() -> i32 = "bm_wait_next"
+    fn forget_late() = "bm_forget_late"
+    fn hold_hotkey(code: u32, cmd: bool, shift: bool, opt: bool, ctrl: bool) -> bool = "bm_hold_hotkey"
+    fn release_hotkey() = "bm_release_hotkey"
+    fn bite() = "bm_bite"
+    fn editor_start() -> i32 = "bm_editor_start"
+    fn link_adopt(fd: i32) = "bm_link_adopt"
+    fn link_read(fd: i32, mut buf: [u8]) -> i64 = "bm_link_read"
+    fn link_write(fd: i32, bytes: [u8]) -> i64 = "bm_link_write"
+    fn link_wake_writable(fd: i32, on: bool) = "bm_link_wake_writable"
+    fn link_close(fd: i32) = "bm_link_close"
+    fn copy_file(path: [u8]) -> i32 = "bm_copy_file"
+}
+
+/// One end of the channel between the two processes. `fd` is -1 once `hear` has found the other end
+/// gone, and `broken` once a write has failed, which may be before all its lines are read.
+pub struct Link { priv fd: i32, priv partial: Vec<u8> = [], priv unsent: Vec<u8> = [], priv broken: bool = false }
+
+/// What `hear` found: a line, nothing for now, or that the other end is gone.
+pub enum Heard { Line(str), Nothing, Gone }
+
+/// The descriptor of a link, behind a service so that tests can stand in for it.
+priv service Pipe {
+    /// Reads without waiting: how many bytes came, 0 if there are none, -1 if the other end is gone.
+    fn read(fd: i32, mut buf: [u8]) -> i64;
+    /// Writes without waiting: how many bytes went, `NO_BUFFERS`, or -1 if the other end is gone.
+    fn write(fd: i32, bytes: [u8]) -> i64;
+    /// Whether `wait_next` also wakes when `fd` can be written.
+    fn wake_writable(fd: i32, on: bool);
+    fn close(fd: i32);
+}
+
+const CHUNK: u64 = 4096
+
+/// The system has no memory for the bytes now.
+const NO_BUFFERS: i64 = -2
+
+/// A link on a descriptor that is already open.
+pub fn link_of(fd: i32) -> Link { Link { fd: fd } }
+
+/// The descriptor to watch, or -1 once `hear` has answered `Gone`.
+pub fn link_fd(link: Link) -> i32 { link.fd }
+
+/// Takes the first whole line off `partial`. Lines that are not UTF-8 are dropped on the way.
+priv fn take_line(mut partial: Vec<u8>) -> Option<str> {
+    loop {
+        let end: u64 = 0
+        while end < partial.len() && partial[end] != '\n' { end += 1 }
+        if end == partial.len() { return .None }
+        let line: Option<str> = try { .Some(std.text.from_utf8_slice(partial.view_range(0, end))?) } catch {
+            std.Malformed { .. } => .None,
+        }
+        partial.consume(end + 1)
+        if line is .Some(text) { return .Some(text.clone()) }
+    }
+}
+
+priv fn hear_on(mut link: Link) -> Heard needs { Pipe } {
+    let buf: Vec<u8> = Vec.filled(CHUNK, 0)
+    loop {
+        if take_line(mut link.partial) is .Some(line) { return .Line(line.clone()) }
+        if link.fd < 0 { return .Gone }
+        let got = Pipe.read(link.fd, mut buf)
+        if got == 0 { return .Nothing }
+        if got < 0 {
+            // A closed descriptor is always ready, and its number may soon be that of another file.
+            Pipe.close(link.fd)
+            link.fd = -1
+            link.partial.clear()
+            link.unsent.clear()
+            return .Gone
+        }
+        for byte in buf.view_range(0, got.to_u64()) { link.partial.push(byte) }
+    }
+}
+
+priv fn say_on(mut link: Link, line: str) -> bool needs { Pipe } {
+    if link.fd < 0 || link.broken || line.contains("\n") { return false }
+    link.unsent.push_str(line)
+    link.unsent.push('\n')
+    flush_on(mut link)
+}
+
+priv fn flush_on(mut link: Link) -> bool needs { Pipe } {
+    if link.fd < 0 || link.broken { return false }
+    if link.unsent.is_empty() { return true }
+    // One write takes all that fits: the rest waits for the next call.
+    let sent = Pipe.write(link.fd, link.unsent.view_of())
+    if sent >= 0 {
+        link.unsent.consume(sent.to_u64())
+    } else if sent != NO_BUFFERS {
+        link.broken = true
+        link.unsent.clear()
+    }
+    // Without buffers the end stays writable: waiting for that would wake at once, again and again.
+    Pipe.wake_writable(link.fd, sent != NO_BUFFERS && !link.unsent.is_empty())
+    !link.broken
 }
 
 /// The font that texts are drawn with. No bytes means that none was loaded.
@@ -81,6 +182,18 @@ pub fn in_bundle() -> bool needs { std.sys.Fs, Exe } {
     }
 }
 
+/// A capture that stays in its file, which is the caller's to remove.
+pub enum CaptureFile { Taken { path: str }, Cancelled }
+
+/// Takes a picture of the screen and leaves it in a temporary PNG file. A failure leaves no file.
+pub fn capture_file(shot: Shot) -> CaptureFile needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error } {
+    match std.os.target() {
+        .MacOs => macos_capture_file(shot)?,
+        .Windows => windows_capture_file(shot)?,
+        .Linux | .Wasm => linux_capture_file(shot)?,
+    }
+}
+
 /// Takes a picture of the screen and returns it as PNG bytes.
 pub fn capture(shot: Shot) -> Capture needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error } {
     match std.os.target() {
@@ -96,6 +209,15 @@ pub fn copy_png(png: [u8]) needs { ui.desktop.Host } fails { Error } {
         .MacOs => macos_copy_png(png)?,
         .Windows => windows_copy_png(png)?,
         .Linux | .Wasm => linux_copy_png(png)?,
+    }
+}
+
+/// Puts the PNG of a file in the clipboard, without reading it into memory.
+pub fn copy_file(path: str) needs { Native } fails { Error } {
+    match std.os.target() {
+        .MacOs => macos_copy_file(path)?,
+        .Windows => windows_copy_file(path)?,
+        .Linux | .Wasm => linux_copy_file(path)?,
     }
 }
 
@@ -141,6 +263,104 @@ pub fn menu_update(shortcut: str, login: bool) needs { Native } {
         .MacOs => macos_menu_update(shortcut, login),
         .Windows => windows_menu_update(shortcut, login),
         .Linux | .Wasm => linux_menu_update(shortcut, login),
+    }
+}
+
+/// Makes this process a menu bar item without a Dock icon. Choices and presses wait for `wait_next`.
+pub fn reside(text: MenuText) needs { Native } fails { Error } {
+    match std.os.target() {
+        .MacOs => macos_reside(text)?,
+        .Windows => windows_reside(text)?,
+        .Linux | .Wasm => linux_reside(text)?,
+    }
+}
+
+/// Sleeps until there is something, and gives one thing at a time, in order.
+pub fn wait_next() -> Happening needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_wait_next(),
+        .Windows => windows_wait_next(),
+        .Linux | .Wasm => linux_wait_next(),
+    }
+}
+
+/// Drops the choices and presses made until now, except the one to quit.
+pub fn forget_late() needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_forget_late(),
+        .Windows => windows_forget_late(),
+        .Linux | .Wasm => linux_forget_late(),
+    }
+}
+
+/// Holds the global shortcut in place of the one held. False if refused, and then none is held.
+pub fn hold_hotkey(code: u32, mods: ui.Mods) -> bool needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_hold_hotkey(code, mods),
+        .Windows => windows_hold_hotkey(code, mods),
+        .Linux | .Wasm => linux_hold_hotkey(code, mods),
+    }
+}
+
+pub fn release_hotkey() needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_release_hotkey(),
+        .Windows => windows_release_hotkey(),
+        .Linux | .Wasm => linux_release_hotkey(),
+    }
+}
+
+/// Makes the icon of the menu bar bite once. It moves while `wait_next` runs.
+pub fn bite() needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_bite(),
+        .Windows => windows_bite(),
+        .Linux | .Wasm => linux_bite(),
+    }
+}
+
+/// Starts this program again as the editor. None if it could not.
+pub fn editor_start() -> Option<Link> needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_editor_start(),
+        .Windows => windows_editor_start(),
+        .Linux | .Wasm => linux_editor_start(),
+    }
+}
+
+/// The end of the channel that the editor was started with.
+pub fn resident_link() -> Link needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_resident_link(),
+        .Windows => windows_resident_link(),
+        .Linux | .Wasm => linux_resident_link(),
+    }
+}
+
+/// The next line from the other end, without waiting for one.
+pub fn hear(mut link: Link) -> Heard needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_hear(mut link),
+        .Windows => windows_hear(link),
+        .Linux | .Wasm => linux_hear(link),
+    }
+}
+
+/// Sends a line. What does not fit now is kept for `flush`. False if it has a line break or nobody is there.
+pub fn say(mut link: Link, line: str) -> bool needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_say(mut link, line),
+        .Windows => windows_say(link, line),
+        .Linux | .Wasm => linux_say(link, line),
+    }
+}
+
+/// Sends what it can of what is waiting. False if the other end is gone.
+pub fn flush(mut link: Link) -> bool needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_flush(mut link),
+        .Windows => windows_flush(link),
+        .Linux | .Wasm => linux_flush(link),
     }
 }
 
