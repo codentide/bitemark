@@ -1750,7 +1750,7 @@ test "Escape with a failed save not yet seen warns, tells the failure again, and
         escape_in(mut d, mut runner, 1)
         spin(mut d, mut runner, 1)
         assert ids(d) == [1] && runner.is_open(Win.Editor(1))
-        assert d.editors[0].state.status == .SaveFailed && d.editors[0].state.age == 0 && !d.editors[0].state.leaving
+        assert d.editors[0].state.status == .SaveFailed && d.editors[0].state.unseen && !d.editors[0].state.leaving
         read_notice(mut d)
         escape_in(mut d, mut runner, 1)
         assert ids(d) == [1] && d.editors[0].state.status == .Unsaved
