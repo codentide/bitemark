@@ -5,6 +5,36 @@ pub enum Capture { Taken { png: Vec<u8> }, Cancelled }
 
 @derive(Eq) pub enum Error { Unsupported, Failed { message: str } }
 
+/// What to take a picture of: a selected area, the whole screen, or an area after a few seconds.
+@derive(Copy, Eq) pub enum Shot { Area, Screen, Delayed }
+
+/// An entry of the menu of the menu bar.
+@derive(Copy, Eq) pub enum Choice { Area, Screen, Delayed, OpenFile, Clipboard, Login, Settings, Quit }
+
+/// The titles of the entries of the menu.
+pub struct MenuText {
+    pub area: str,
+    pub screen: str,
+    pub delayed: str,
+    pub open_file: str,
+    pub clipboard: str,
+    pub login: str,
+    pub settings: str,
+    pub quit: str,
+}
+
+/// What the program asks of the system through its own native code.
+pub extern service Native {
+    fn menu_open(titles: [u8]) -> i32 = "bm_menu_open"
+    fn menu_read(fd: i32) -> i32 = "bm_menu_read"
+    fn menu_update(shortcut: [u8], login: bool) = "bm_menu_update"
+    fn bring_forward() = "bm_bring_forward"
+    fn screen_allowed() -> bool = "bm_screen_allowed"
+    fn ask_for_screen() = "bm_ask_for_screen"
+    fn login_on() -> bool = "bm_login_on"
+    fn set_login(on: bool) -> i32 = "bm_set_login"
+}
+
 /// The font that texts are drawn with. No bytes means that none was loaded.
 pub struct Font { pub path: str = "", pub bytes: Vec<u8> = [] }
 
@@ -41,12 +71,12 @@ pub fn fonts() -> Fonts needs { std.sys.Fs, Exe } fails { Error } {
     }
 }
 
-/// Lets the user select an area of the screen and returns it as PNG bytes.
-pub fn capture_area() -> Capture needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error } {
+/// Takes a picture of the screen and returns it as PNG bytes.
+pub fn capture(shot: Shot) -> Capture needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error } {
     match std.os.target() {
-        .MacOs => macos_capture_area()?,
-        .Windows => windows_capture_area()?,
-        .Linux | .Wasm => linux_capture_area()?,
+        .MacOs => macos_capture(shot)?,
+        .Windows => windows_capture(shot)?,
+        .Linux | .Wasm => linux_capture(shot)?,
     }
 }
 
@@ -67,3 +97,119 @@ pub fn locale() -> str needs { std.sys.Process } {
         .Linux | .Wasm => linux_locale(),
     }
 }
+
+/// The image on the clipboard as PNG bytes, if there is one.
+pub fn paste_png() -> Option<Vec<u8>> needs { ui.desktop.Host } fails { Error } {
+    match std.os.target() {
+        .MacOs => macos_paste_png()?,
+        .Windows => windows_paste_png()?,
+        .Linux | .Wasm => linux_paste_png()?,
+    }
+}
+
+/// Puts the item in the menu bar. The descriptor it returns becomes readable on each choice.
+pub fn menu_open(text: MenuText) -> i32 needs { Native } fails { Error } {
+    match std.os.target() {
+        .MacOs => macos_menu_open(text)?,
+        .Windows => windows_menu_open(text)?,
+        .Linux | .Wasm => linux_menu_open(text)?,
+    }
+}
+
+/// Takes one choice from the descriptor of `menu_open`, without waiting for one.
+pub fn menu_next(fd: i32) -> Option<Choice> needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_menu_next(fd),
+        .Windows => windows_menu_next(fd),
+        .Linux | .Wasm => linux_menu_next(fd),
+    }
+}
+
+/// Sets the shortcut that the area entry shows, and the tick of the login entry.
+pub fn menu_update(shortcut: str, login: bool) needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_menu_update(shortcut, login),
+        .Windows => windows_menu_update(shortcut, login),
+        .Linux | .Wasm => linux_menu_update(shortcut, login),
+    }
+}
+
+/// Makes this app the active one.
+pub fn bring_forward() needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_bring_forward(),
+        .Windows => windows_bring_forward(),
+        .Linux | .Wasm => linux_bring_forward(),
+    }
+}
+
+/// Whether the system lets this program take pictures of the screen.
+pub fn screen_allowed() -> bool needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_screen_allowed(),
+        .Windows => windows_screen_allowed(),
+        .Linux | .Wasm => linux_screen_allowed(),
+    }
+}
+
+pub fn ask_for_screen() needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_ask_for_screen(),
+        .Windows => windows_ask_for_screen(),
+        .Linux | .Wasm => linux_ask_for_screen(),
+    }
+}
+
+/// Opens the system settings where the screen permission is given.
+pub fn open_screen_privacy() needs { std.sys.Process } fails { Error } {
+    match std.os.target() {
+        .MacOs => macos_open_screen_privacy()?,
+        .Windows => windows_open_screen_privacy()?,
+        .Linux | .Wasm => linux_open_screen_privacy()?,
+    }
+}
+
+/// Whether the program starts when the user logs in.
+pub fn login_on() -> bool needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_login_on(),
+        .Windows => windows_login_on(),
+        .Linux | .Wasm => linux_login_on(),
+    }
+}
+
+pub fn set_login(on: bool) needs { Native } fails { Error } {
+    match std.os.target() {
+        .MacOs => macos_set_login(on)?,
+        .Windows => windows_set_login(on)?,
+        .Linux | .Wasm => linux_set_login(on)?,
+    }
+}
+
+/// The folder where the system saves captures. It may not exist.
+pub fn captures_folder() -> str needs { std.sys.Process, std.sys.Env } {
+    match std.os.target() {
+        .MacOs => macos_captures_folder(),
+        .Windows => windows_captures_folder(),
+        .Linux | .Wasm => linux_captures_folder(),
+    }
+}
+
+/// The folder for the settings of the program. It may not exist.
+pub fn settings_folder() -> str needs { std.sys.Env } {
+    match std.os.target() {
+        .MacOs => macos_settings_folder(),
+        .Windows => windows_settings_folder(),
+        .Linux | .Wasm => linux_settings_folder(),
+    }
+}
+
+/// `HOME`, or `/tmp` when there is none that is an absolute path.
+priv fn home_folder() -> str needs { std.sys.Env } {
+    let set = std.sys.Env.var("HOME") ?? "/tmp"
+    if set.starts_with("/") { set.clone() } else { "/tmp" }
+}
+
+priv fn desktop_folder(home: str) -> str { std.path.join(home, "Desktop") }
+
+priv fn support_folder(home: str) -> str { std.path.join(home, "Library/Application Support/Bitemark") }

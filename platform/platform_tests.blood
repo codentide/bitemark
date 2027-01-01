@@ -13,58 +13,102 @@ test "a missing capture file means cancelled" {
     provide { std.sys.MemFs } { assert take_capture("/shot.png")? is .Cancelled }
 }
 
-/// Stands in for `screencapture`: logs its arguments to `/args`, writes a file when `writes` is set
-/// and exits with `code`.
-priv layer FakeShot(code: u8, writes: bool): std.sys.Process needs { std.sys.Process, std.sys.Fs } {
+/// Stands in for every program that is run: adds its call to `/calls`, one line each, and answers
+/// `printed` with the exit code `code`. With `writes`, `screencapture` also leaves a file.
+priv layer FakeRun(code: u8, writes: bool, printed: str): std.sys.Process needs { std.sys.Process, std.sys.Fs } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
-        std.sys.write_text("/args", std.text.join(cmd.args, "\n"))?
-        if writes { std.sys.Fs.write(cmd.args[1], [1u8, 2u8, 3u8])? }
-        std.sys.Output { status: .Code { code: code }, stdout: "", stderr: "" }
+        let log = if std.sys.Fs.exists("/calls")? { std.sys.Fs.read("/calls")? } else { [] }
+        let line = "${cmd.program} ${std.text.join(cmd.args, " ")}\n"
+        for byte in std.bytes.of_str(line) { log.push(byte) }
+        std.sys.Fs.write("/calls", log)?
+        if writes && cmd.program.ends_with("screencapture") {
+            std.sys.Fs.write(cmd.args[cmd.args.len() - 1], [1u8, 2u8, 3u8])?
+        }
+        std.sys.Output { status: .Code { code: code }, stdout: printed.clone(), stderr: "" }
     }
     ..
 }
 
-/// The path the fake was asked to write, after checking the arguments.
-priv fn shot_path() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let args = std.sys.Fs.read_text("/args")?.lines()
-    assert args.len() == 2
-    assert args[0] == "-i"
-    assert args[1].starts_with("/t/bitemark-")
-    args[1].clone()
+priv fn calls() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let lines: Vec<str> = []
+    for line in std.sys.Fs.read_text("/calls")?.lines() { lines.push(line.clone()) }
+    lines
+}
+
+/// The file that `screencapture` was asked to write, after checking what goes before it.
+priv fn shot_path(call: str, before: str) -> str {
+    let start = "/usr/sbin/screencapture $before"
+    assert call.starts_with(start)
+    let path = call[start.len()..call.len()]
+    assert path.starts_with("/t/bitemark-") && path.ends_with(".png")
+    path.clone()
 }
 
 test "a successful capture returns the bytes and removes the file" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeShot(0, true) } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeRun(0, true, "") } {
         std.sys.Env.TestControl.set("TMPDIR", "/t")
         std.sys.Fs.make_dir_all("/t")?
-        let .Taken { png } = macos_capture_area()? else { assert false; return }
+        let .Taken { png } = macos_capture(.Area)? else { assert false; return }
         assert png == [1u8, 2u8, 3u8]
-        assert !std.sys.Fs.exists(shot_path()?)?
+        let run = calls()?
+        assert run.len() == 1
+        assert !std.sys.Fs.exists(shot_path(run[0], "-i "))?
+    }
+}
+
+test "the whole screen is captured without a selection" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeRun(0, true, "") } {
+        std.sys.Env.TestControl.set("TMPDIR", "/t")
+        std.sys.Fs.make_dir_all("/t")?
+        assert macos_capture(.Screen)? is .Taken { .. }
+        let run = calls()?
+        assert run.len() == 1
+        let _ = shot_path(run[0], "")
+    }
+}
+
+test "a delayed capture waits and then selects an area" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeRun(0, true, "") } {
+        std.sys.Env.TestControl.set("TMPDIR", "/t")
+        std.sys.Fs.make_dir_all("/t")?
+        assert macos_capture(.Delayed)? is .Taken { .. }
+        let run = calls()?
+        assert run.len() == 2
+        assert run[0] == "/bin/sleep 3"
+        let _ = shot_path(run[1], "-i ")
+    }
+}
+
+test "a failed wait takes no capture" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeRun(1, true, "") } {
+        let failed = try macos_capture(.Delayed)
+        assert failed is .Err(.Failed { .. })
+        assert calls()?.len() == 1
     }
 }
 
 test "a capture without a file is cancelled" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeShot(0, false) } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeRun(0, false, "") } {
         std.sys.Env.TestControl.set("TMPDIR", "/t")
         std.sys.Fs.make_dir_all("/t")?
-        assert macos_capture_area()? is .Cancelled
-        let _ = shot_path()?
+        assert macos_capture(.Area)? is .Cancelled
+        let _ = shot_path(calls()?[0], "-i ")
     }
 }
 
 test "a failed capture removes the file it wrote" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeShot(1, true) } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeRun(1, true, "") } {
         std.sys.Env.TestControl.set("TMPDIR", "/t")
         std.sys.Fs.make_dir_all("/t")?
         let message = try {
-            let _ = macos_capture_area()?
+            let _ = macos_capture(.Area)?
             "no error"
         } catch {
             Error.Failed { message } => message.clone(),
             Error.Unsupported => "unsupported",
         }
         assert message == "screencapture failed"
-        assert !std.sys.Fs.exists(shot_path()?)?
+        assert !std.sys.Fs.exists(shot_path(calls()?[0], "-i "))?
     }
 }
 
@@ -518,4 +562,114 @@ test "the font tells which characters it lacks" {
         assert !bitemark.core.has_glyphs(bytes, content)?
     }
     assert (try bitemark.core.has_glyphs([], "a")).is_err()
+}
+
+test "each byte of the menu is its entry, in order" {
+    let entries: Vec<Choice> = [.Area, .Screen, .Delayed, .OpenFile, .Clipboard, .Login, .Settings, .Quit]
+    let byte: i32 = 1
+    for entry in entries {
+        assert choice_of(byte) == .Some(entry)
+        byte += 1
+    }
+}
+
+test "a byte that is not a choice gives none" {
+    for byte in [0i32, 9i32, 200i32, -1i32] { assert choice_of(byte).is_none() }
+}
+
+priv fn sample_text() -> MenuText {
+    MenuText { area: "a", screen: "s", delayed: "d", open_file: "o", clipboard: "c", login: "l", settings: "t", quit: "q" }
+}
+
+test "the titles go to the menu in the order of the choices" {
+    assert menu_titles(sample_text()) == "a\ns\nd\no\nc\nl\nt\nq"
+}
+
+test "the saved location of captures is used, with the home folder expanded" {
+    assert captures_in("/Volumes/x/Shots\n", "/Users/a") == "/Volumes/x/Shots"
+    assert captures_in("~/Imágenes/Año\n", "/Users/a") == "/Users/a/Imágenes/Año"
+    assert captures_in("~/Shots 📸\n", "/Users/a") == "/Users/a/Shots 📸"
+    assert captures_in("~/Shots \n", "/Users/a") == "/Users/a/Shots "
+}
+
+test "only the last line break is taken off the saved location" {
+    assert captures_in("/x/a \n\n", "/Users/a") == "/x/a \n"
+    assert captures_in("/x/a ", "/Users/a") == "/x/a "
+}
+
+test "a saved location that names no folder gives the desktop" {
+    for printed in ["", "\n", "Pictures", "./x", "~", "~other/x", " /x"] {
+        assert captures_in(printed, "/Users/a") == "/Users/a/Desktop"
+    }
+}
+
+test "the captures folder is read from the settings of screencapture" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeRun(0, false, "~/Año 📸 \n") } {
+        std.sys.Env.TestControl.set("HOME", "/Users/a")
+        assert macos_captures_folder() == "/Users/a/Año 📸 "
+        assert calls()? == ["/usr/bin/plutil -extract location raw -expect string -o - /Users/a/Library/Preferences/com.apple.screencapture.plist"]
+    }
+}
+
+test "without a saved location the captures go to the desktop" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeRun(1, false, "/ignored") } {
+        std.sys.Env.TestControl.set("HOME", "/Users/a")
+        assert macos_captures_folder() == "/Users/a/Desktop"
+        assert !std.sys.Fs.exists("/Users/a/Desktop")?
+    }
+}
+
+test "the settings are in the application support of the user" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("HOME", "/Users/a")
+        assert macos_settings_folder() == "/Users/a/Library/Application Support/Bitemark"
+    }
+}
+
+test "without an absolute home, /tmp takes its place" {
+    provide { std.sys.Env.Test } {
+        assert macos_settings_folder() == "/tmp/Library/Application Support/Bitemark"
+        std.sys.Env.TestControl.set("HOME", "")
+        assert home_folder() == "/tmp"
+        std.sys.Env.TestControl.set("HOME", "relative")
+        assert home_folder() == "/tmp"
+    }
+}
+
+test "the screen privacy settings are opened with open" {
+    provide { std.sys.MemFs, std.sys.Process.Test, FakeRun(0, false, "") } {
+        macos_open_screen_privacy()?
+        assert calls()? == ["/usr/bin/open x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]
+    }
+}
+
+test "settings that cannot be opened are a failure" {
+    provide { std.sys.MemFs, std.sys.Process.Test, FakeRun(1, false, "") } {
+        let failed = try macos_open_screen_privacy()
+        assert failed is .Err(.Failed { .. })
+    }
+}
+
+test "paste_png gives what is on the clipboard, if it is an image" {
+    provide { ui.desktop.Host.Memory } {
+        assert paste_png()?.is_none()
+        let png: Vec<u8> = [137u8, 80u8, 78u8, 71u8]
+        copy_png(png.view_of())?
+        let .Some(pasted) = paste_png()? else { assert false; return }
+        assert pasted == png
+    }
+}
+
+test "a clipboard that cannot be read is a failure" {
+    provide { ui.desktop.Host.Memory } {
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "pasteboard busy" }))
+        let message = try {
+            let _ = macos_paste_png()?
+            "no error"
+        } catch {
+            Error.Failed { message } => message.clone(),
+            Error.Unsupported => "unsupported",
+        }
+        assert message == "pasteboard busy"
+    }
 }

@@ -1,9 +1,33 @@
 namespace bitemark.platform
 
-priv fn windows_capture_area() -> Capture fails { Error } { fail Error.Unsupported }
+priv fn windows_capture(_shot: Shot) -> Capture fails { Error } { fail Error.Unsupported }
 
 priv fn windows_copy_png(_png: [u8]) fails { Error } { fail Error.Unsupported }
 
 priv fn windows_locale() -> str { "en" }
 
 priv fn windows_fonts() -> Fonts fails { Error } { fail Error.Unsupported }
+
+priv fn windows_paste_png() -> Option<Vec<u8>> fails { Error } { fail Error.Unsupported }
+
+priv fn windows_menu_open(_text: MenuText) -> i32 fails { Error } { fail Error.Unsupported }
+
+priv fn windows_menu_next(_fd: i32) -> Option<Choice> { .None }
+
+priv fn windows_menu_update(_shortcut: str, _login: bool) {}
+
+priv fn windows_bring_forward() {}
+
+priv fn windows_screen_allowed() -> bool { true }
+
+priv fn windows_ask_for_screen() {}
+
+priv fn windows_open_screen_privacy() fails { Error } { fail Error.Unsupported }
+
+priv fn windows_login_on() -> bool { false }
+
+priv fn windows_set_login(_on: bool) fails { Error } { fail Error.Unsupported }
+
+priv fn windows_captures_folder() -> str needs { std.sys.Env } { desktop_folder(home_folder()) }
+
+priv fn windows_settings_folder() -> str needs { std.sys.Env } { support_folder(home_folder()) }

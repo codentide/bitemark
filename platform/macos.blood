@@ -7,6 +7,14 @@ pub extern service Exe {
 
 const PATH_BYTES: u32 = 4096
 
+const SCREEN_PRIVACY: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+
+/// How long a delayed capture waits.
+const DELAY_SECONDS: str = "3"
+
+/// Where `screencapture` keeps its settings, from the home folder.
+const CAPTURE_SETTINGS: str = "Library/Preferences/com.apple.screencapture.plist"
+
 priv fn program_path() -> str needs { Exe } fails { Error } {
     let buf: Vec<u8> = Vec.filled(PATH_BYTES.to_u64(), 0)
     let size: u32 = PATH_BYTES
@@ -81,12 +89,30 @@ priv fn take_capture(path: str) -> Capture needs { std.sys.Fs } fails { Error } 
     } catch { std.sys.IoError { .. } => fail Error.Failed { message: "could not read the capture file" } }
 }
 
-priv fn macos_capture_area() -> Capture needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error } {
+/// The arguments of `screencapture` that go before the file.
+priv fn shot_args(shot: Shot) -> Vec<str> {
+    match shot {
+        .Area | .Delayed => ["-i"],
+        .Screen => [],
+    }
+}
+
+priv fn macos_wait() needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command("/bin/sleep")
+    cmd.args.push(DELAY_SECONDS.clone())
+    try { let _ = std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { .. } => fail Error.Failed { message: "could not wait before the capture" },
+        std.sys.Nonzero { .. } => fail Error.Failed { message: "could not wait before the capture" },
+    }
+}
+
+priv fn macos_capture(shot: Shot) -> Capture needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error } {
+    if shot == .Delayed { macos_wait()? }
     let path = capture_path(std.sys.Env.var("TMPDIR"), std.perf.now_ns())
     // The file is a picture of the screen: no failure may leave it behind.
     errdefer std.sys.Fs.remove(path) ?? ()
     let cmd = std.sys.command("/usr/sbin/screencapture")
-    cmd.args.push("-i")
+    for arg in shot_args(shot) { cmd.args.push(arg.clone()) }
     cmd.args.push(path.clone())
     let output = try { std.sys.Process.run_status(cmd)? } catch {
         std.sys.IoError { .. } => fail Error.Failed { message: "could not run screencapture" },
@@ -129,3 +155,98 @@ priv fn macos_locale() -> str needs { std.sys.Process } {
         std.sys.Nonzero { .. } => "en",
     }
 }
+
+priv fn macos_paste_png() -> Option<Vec<u8>> needs { ui.desktop.Host } fails { Error } {
+    try { ui.desktop.clipboard_read_png()? } catch {
+        ui.desktop.Error.Unsupported => fail Error.Unsupported,
+        ui.desktop.Error.InvalidUrl { message }
+            | ui.desktop.Error.InvalidInput { message }
+            | ui.desktop.Error.Failed { message } => fail Error.Failed { message: message.clone() },
+    }
+}
+
+/// The titles as the native code reads them: one per line, in the order of `Choice`.
+priv fn menu_titles(text: MenuText) -> str {
+    let titles: Vec<str> = [
+        text.area.clone(),
+        text.screen.clone(),
+        text.delayed.clone(),
+        text.open_file.clone(),
+        text.clipboard.clone(),
+        text.login.clone(),
+        text.settings.clone(),
+        text.quit.clone(),
+    ]
+    std.text.join(titles, "\n")
+}
+
+priv fn macos_menu_open(text: MenuText) -> i32 needs { Native } fails { Error } {
+    let titles = menu_titles(text)
+    let fd = Native.menu_open(titles)
+    if fd < 0 { fail Error.Failed { message: "could not add the item to the menu bar" } }
+    fd
+}
+
+/// The choice that a byte of the menu stands for. 0 is what an empty pipe reads as.
+priv fn choice_of(byte: i32) -> Option<Choice> {
+    match byte {
+        1 => .Some(.Area),
+        2 => .Some(.Screen),
+        3 => .Some(.Delayed),
+        4 => .Some(.OpenFile),
+        5 => .Some(.Clipboard),
+        6 => .Some(.Login),
+        7 => .Some(.Settings),
+        8 => .Some(.Quit),
+        _ => .None,
+    }
+}
+
+priv fn macos_menu_next(fd: i32) -> Option<Choice> needs { Native } { choice_of(Native.menu_read(fd)) }
+
+priv fn macos_menu_update(shortcut: str, login: bool) needs { Native } { Native.menu_update(shortcut, login) }
+
+priv fn macos_bring_forward() needs { Native } { Native.bring_forward() }
+
+priv fn macos_screen_allowed() -> bool needs { Native } { Native.screen_allowed() }
+
+priv fn macos_ask_for_screen() needs { Native } { Native.ask_for_screen() }
+
+priv fn macos_open_screen_privacy() needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command("/usr/bin/open")
+    cmd.args.push(SCREEN_PRIVACY.clone())
+    try { let _ = std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { .. } => fail Error.Failed { message: "could not open the system settings" },
+        std.sys.Nonzero { .. } => fail Error.Failed { message: "could not open the system settings" },
+    }
+}
+
+priv fn macos_login_on() -> bool needs { Native } { Native.login_on() }
+
+priv fn macos_set_login(on: bool) needs { Native } fails { Error } {
+    if Native.set_login(on) != 0 { fail Error.Failed { message: "could not change the login item" } }
+}
+
+/// The folder that `printed`, the saved location of `screencapture`, names. The desktop when it
+/// names none.
+priv fn captures_in(printed: str, home: str) -> str {
+    // Only the line break that `plutil` adds: a folder name may end in a space.
+    let set = if printed.ends_with("\n") { printed[0..printed.len() - 1].clone() } else { printed.clone() }
+    let path = if set.starts_with("~/") { std.path.join(home, set[2..set.len()].clone()) } else { set.clone() }
+    if path.starts_with("/") { path } else { desktop_folder(home) }
+}
+
+priv fn macos_captures_folder() -> str needs { std.sys.Process, std.sys.Env } {
+    let home = home_folder()
+    // Not `defaults read`, which prints anything but ASCII as escapes.
+    let cmd = std.sys.command("/usr/bin/plutil")
+    for arg in ["-extract", "location", "raw", "-expect", "string", "-o", "-"] { cmd.args.push(arg.clone()) }
+    cmd.args.push(std.path.join(home, CAPTURE_SETTINGS))
+    // It fails when no location was ever set.
+    try { captures_in(std.sys.Process.run(cmd)?.stdout, home) } catch {
+        std.sys.IoError { .. } => desktop_folder(home),
+        std.sys.Nonzero { .. } => desktop_folder(home),
+    }
+}
+
+priv fn macos_settings_folder() -> str needs { std.sys.Env } { support_folder(home_folder()) }
