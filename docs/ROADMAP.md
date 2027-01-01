@@ -270,6 +270,23 @@ Límites conocidos:
 3. Linux
 4. OCR y scrolling capture
 5. Grabación de pantalla
+6. Editor de la landing en Blood
+
+### Editor de la landing en Blood
+
+Idea de Marco, para después: que el editor de prueba de la landing sea el de Blood compilado a WebAssembly, en vez de la copia en
+JavaScript de `site/main.js`. Así la página puede decir que es la app real, y se actualiza al recompilar. El resto sigue en HTML.
+
+Primer paso: compilar solo `arrow_outline` de `core/` y dibujar la flecha en una página. Se sigue con el editor solo si funciona y la
+descarga pesa poco. Si no sale, queda la copia en JavaScript.
+
+Según la guía de Blood 0.0.28, sin probar: `blood build --target wasm32-unknown-unknown --emit cdylib`, y `ui.web.Surface<Msg>` para
+la interfaz. En WebAssembly hay un solo hilo.
+
+Sin resolver: clipboard, teclado, texto y fuentes, pantallas táctiles, y abrir la Content-Security-Policy de la página con
+`'wasm-unsafe-eval'`.
+
+Por decidir: el límite de peso de la descarga.
 
 ## Competidor: Shottr
 
