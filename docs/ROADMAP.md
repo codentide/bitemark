@@ -33,7 +33,7 @@ bitemark/
 ## Reglas de arquitectura
 
 - `core/` y `app/` no preguntan en qué sistema operativo están.
-- La interfaz sale en español si el idioma del sistema es español, y en inglés si no. No hay selector.
+- La interfaz sale en español si el idioma del sistema es español, y en inglés si no. No hay selector. El español es neutro, sin voseo.
 - Todo lo específico de un sistema entra por `platform/`. Sumar Windows o Linux es completar un archivo.
 - La imagen original no se modifica: anotaciones, recorte y pixelado son datos que se aplican al exportar.
 - Undo quita la última anotación. Desde la 0.2.0 deshace el último cambio, sea cual sea.

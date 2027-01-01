@@ -348,7 +348,7 @@ test "the last tick does not go off, until the next press" {
     assert state.last_one && state.settings.after == after(false, true, false)
     assert state.refused == .Some(.NotRegistered)
     let row = after_row(state)
-    assert row.below == "Dejá al menos una activada." && row.below_ink == ACTION
+    assert row.below == "Deja al menos una activada." && row.below_ink == ACTION
     assert on_panel(mut state, .Toggle(.Show)) == .Keep
     assert !state.last_one && after_row(state).below_ink == IDLE
     assert state.refused == .Some(.NotRegistered)
@@ -370,7 +370,7 @@ test "a press on a tick ends the recording" {
 }
 
 test "the line below the ticks says what will happen" {
-    let es = ["Abre el editor. Copiás cuando quieras.", "Sin ventana: el ícono de arriba muerde cuando ya podés pegar.", "Sin ventana: el ícono de arriba muerde cuando se guardó.", "Ya podés pegar mientras se abre el editor.", "Guarda el original y abre el editor.", "Sin ventana: el ícono de arriba muerde cuando está lista.", "Copia y guarda el original, y abre el editor."]
+    let es = ["Abre el editor. Copia cuando quieras.", "Sin ventana: el ícono de arriba muerde cuando ya puedes pegar.", "Sin ventana: el ícono de arriba muerde cuando se guardó.", "Ya puedes pegar mientras se abre el editor.", "Guarda el original y abre el editor.", "Sin ventana: el ícono de arriba muerde cuando está lista.", "Copia y guarda el original, y abre el editor."]
     let en = ["Opens the editor. Copy when you want.", "No window: the icon above bites when you can paste.", "No window: the icon above bites when it is saved.", "You can paste while the editor opens.", "Saves the original and opens the editor.", "No window: the icon above bites when it is ready.", "Copies and saves the original, and opens the editor."]
     let all = sets()
     for i in 0..all.len() {
@@ -488,13 +488,13 @@ priv fn said(p: Panel) -> str {
 test "the screen says each state in Spanish" {
     let words = bitemark.platform.system_words(true)
     let state = panel()
-    assert said(state) == "Atajo|⇧ ⌘ 2|Cambiar|Captura desde cualquier app.\nAl capturar|show+copy||Ya podés pegar mientras se abre el editor.\nAl copiar|close||⌘C copia con tus marcas y cierra el editor.\nCarpeta|~/media/captures|Elegir…|${words.system_folder}\n"
+    assert said(state) == "Atajo|⇧ ⌘ 2|Cambiar|Captura desde cualquier app.\nAl capturar|show+copy||Ya puedes pegar mientras se abre el editor.\nAl copiar|close||⌘C copia con tus marcas y cierra el editor.\nCarpeta|~/media/captures|Elegir…|${words.system_folder}\n"
     state.recording = true
     state.settings.folder = "/shots"
     state.allowed = false
-    assert said(state) == "Atajo|apretá las teclas…|Cancelar|Escape cancela.\nAl capturar|show+copy||Ya podés pegar mientras se abre el editor.\nAl copiar|close||⌘C copia con tus marcas y cierra el editor.\nCarpeta|/shots|${words.use_system_folder}|Elegida por vos.\nGrabar pantalla|falta el permiso|Abrir permisos|${words.without_permission}\n"
+    assert said(state) == "Atajo|presiona las teclas…|Cancelar|Escape cancela.\nAl capturar|show+copy||Ya puedes pegar mientras se abre el editor.\nAl copiar|close||⌘C copia con tus marcas y cierra el editor.\nCarpeta|/shots|${words.use_system_folder}|Elegida por ti.\nGrabar pantalla|falta el permiso|Abrir permisos|${words.without_permission}\n"
     assert strings(.Es).settings == "Ajustes"
-    for (refused, line) in [(Refusal.NeedsModifier, "Usá dos o más antes de la letra, como ⇧⌘."), (Refusal.NotAKey, "Terminá con letra, número, F1 a F20 o PrtSc."), (Refusal.Taken, words.shortcut_taken.clone()), (Refusal.NotRegistered, "No se pudo usar esa combinación."), (Refusal.NotStored, "No se pudo guardar el ajuste.")] {
+    for (refused, line) in [(Refusal.NeedsModifier, "Usa dos o más antes de la letra, como ⇧⌘."), (Refusal.NotAKey, "Termina con letra, número, F1 a F20 o PrtSc."), (Refusal.Taken, words.shortcut_taken.clone()), (Refusal.NotRegistered, "No se pudo usar esa combinación."), (Refusal.NotStored, "No se pudo guardar el ajuste.")] {
         state.refused = .Some(refused)
         let row = shortcut_row(state)
         assert row.below == line && row.below_ink == ACTION
