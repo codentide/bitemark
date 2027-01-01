@@ -1,0 +1,408 @@
+namespace bitemark.app
+
+/// An empty `folder` is the one of the system.
+pub struct Settings { pub shortcut: Shortcut = FIRST, pub folder: str = "" }
+
+const SETTINGS_FILE: str = "settings"
+
+/// It never fails: what cannot be read keeps its default.
+pub fn read_settings(content: str) -> Settings {
+    let out = Settings {}
+    for line in content.lines() {
+        if line.starts_with("shortcut=") {
+            out.shortcut = read_shortcut(line["shortcut=".len()..line.len()])
+        } else if line.starts_with("folder=/") {
+            out.folder = line["folder=".len()..line.len()].clone()
+        }
+    }
+    out
+}
+
+/// `FIRST` for a text that is not a shortcut, or one that `judge` refuses.
+priv fn read_shortcut(content: str) -> Shortcut {
+    let parts = content.split("+")
+    let mods = ui.Mods {}
+    for i in 0..parts.len() - 1 {
+        match parts[i] {
+            "ctrl" => mods.ctrl = true,
+            "opt" => mods.opt = true,
+            "shift" => mods.shift = true,
+            "cmd" => mods.cmd = true,
+            _ => return FIRST,
+        }
+    }
+    let name = parts[parts.len() - 1]
+    for (_, known, _) in KEYS {
+        if known != name { continue }
+        let key: ui.KeyIn = if name.len() == 1 {
+            ui.KeyIn.Char { ch: name.byte(0).to_u64().to_u32() }
+        } else {
+            ui.KeyIn.F { n: function_number(name) }
+        }
+        return match judge(key, mods) {
+            .Good(good) => good,
+            .NeedsModifier | .NotAKey | .Taken => FIRST,
+        }
+    }
+    FIRST
+}
+
+priv fn function_number(name: str) -> u8 {
+    for n in 1..=12u8 {
+        if name == "f$n" { return n }
+    }
+    0
+}
+
+pub fn written_settings(s: Settings) -> str {
+    let out = "shortcut="
+    let mods = s.shortcut.mods
+    if mods.ctrl { out.push("ctrl+") }
+    if mods.opt { out.push("opt+") }
+    if mods.shift { out.push("shift+") }
+    if mods.cmd { out.push("cmd+") }
+    for (code, name, _) in KEYS {
+        if code == s.shortcut.code { out.push(name) }
+    }
+    out.push("\n")
+    if !s.folder.is_empty() { out.push("folder=${s.folder}\n") }
+    out
+}
+
+/// The settings kept in `folder`, or the default ones when there is no file to read.
+pub fn load(folder: str) -> Settings needs { std.sys.Fs } {
+    let content = try { std.sys.Fs.read_text(std.path.join(folder, SETTINGS_FILE))? } catch {
+        std.sys.IoError { .. } => return Settings {},
+        std.Malformed { .. } => return Settings {},
+    }
+    read_settings(content)
+}
+
+pub fn store(folder: str, s: Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir(folder)? }
+    let bytes = std.bytes.of_str(written_settings(s))
+    std.sys.Fs.write_atomic(std.path.join(folder, SETTINGS_FILE), bytes.view_of())?
+}
+
+pub struct Panel {
+    pub settings: Settings,
+    pub system_folder: str,
+    pub home: str,
+    pub allowed: bool,
+    pub recording: bool = false,
+    pub refused: Option<Refusal> = .None,
+    pub faces: Faces,
+    pub lang: Lang,
+}
+
+@derive(Copy, Eq) pub enum Refusal { NeedsModifier, NotAKey, Taken, NotRegistered, NotStored }
+
+@derive(Copy, Eq) pub enum PanelMsg { Record, Key { key: ui.KeyIn, mods: ui.Mods }, PickFolder, SystemFolder, OpenPrivacy }
+
+/// What the app has to do after a message.
+@derive(Copy, Eq) pub enum Wish { None, Listen, Use(Shortcut), PickFolder, SystemFolder, OpenPrivacy }
+
+pub fn on_panel(mut p: Panel, msg: PanelMsg) -> Wish {
+    match msg {
+        .Record => {
+            p.recording = !p.recording
+            p.refused = .None
+            .Listen
+        }
+        .Key { key, mods } => pressed(mut p, key, mods),
+        .PickFolder => .PickFolder,
+        .SystemFolder => .SystemFolder,
+        .OpenPrivacy => .OpenPrivacy,
+    }
+}
+
+priv fn pressed(mut p: Panel, key: ui.KeyIn, mods: ui.Mods) -> Wish {
+    if !p.recording { return .None }
+    if key == .Escape && mods == (ui.Mods {}) {
+        p.recording = false
+        p.refused = .None
+        return .Listen
+    }
+    match judge(key, mods) {
+        .Good(good) => {
+            p.recording = false
+            p.refused = .None
+            return .Use(good)
+        }
+        .NeedsModifier => p.refused = .Some(.NeedsModifier),
+        .NotAKey => p.refused = .Some(.NotAKey),
+        .Taken => p.refused = .Some(.Taken),
+    }
+    .None
+}
+
+pub const PANEL_W: f32 = 560.0
+
+const ERROR_GROUND: bitemark.core.Rgb = bitemark.core.Rgb { r: 44, g: 16, b: 19 }
+
+const SIDE_PAD: f32 = 26.0
+const ROW_PAD: f32 = 16.0
+const NAME_W: f32 = 150.0
+const COLUMN_GAP: f32 = 16.0
+const ROW_GAP: f32 = 4.0
+const SOFT_H: f32 = 19.0
+const END_PAD: f32 = 12.0
+const TITLE_LEFT: f32 = 96.0
+
+const NAME_PT: f32 = 14.0
+const SOFT_PT: f32 = 12.0
+const ACTION_PT: f32 = 13.0
+/// The advance of a character of the monospace font, in ems.
+const ADVANCE: f32 = 0.6
+
+priv enum Value {
+    Keys(Vec<str>),
+    Recording(str),
+    Words { content: str, ink: bitemark.core.Rgb },
+}
+
+priv struct Action { key: str, label: str, main: bool, msg: PanelMsg }
+
+/// What one row of the screen says. `below` is wrapped by `draw_panel`.
+priv struct Row {
+    key: str,
+    name: str,
+    value: Value,
+    action: Option<Action> = .None,
+    below: str = "",
+    below_ink: bitemark.core.Rgb = IDLE,
+    missing: bool = false,
+}
+
+priv fn rows(p: Panel) -> Vec<Row> {
+    [shortcut_row(p), folder_row(p), screen_row(p)]
+}
+
+priv fn shortcut_row(p: Panel) -> Row {
+    let text = strings(p.lang)
+    let words = bitemark.platform.system_words(p.lang == .Es)
+    let value: Value = if p.recording { .Recording(text.press_keys.clone()) } else { .Keys(shown(p.settings.shortcut)) }
+    let label = if p.recording { text.cancel.clone() } else { text.change.clone() }
+    let usual = if p.recording { text.escape_cancels.clone() } else { text.captures_anywhere.clone() }
+    let (below, ink) = match p.refused {
+        .None => (move usual, IDLE),
+        .Some(.NeedsModifier) => (text.needs_modifier.clone(), ACTION),
+        .Some(.NotAKey) => (text.not_a_key.clone(), ACTION),
+        .Some(.Taken) => (words.shortcut_taken.clone(), ACTION),
+        .Some(.NotRegistered) => (text.not_registered.clone(), ACTION),
+        .Some(.NotStored) => (text.not_stored.clone(), ACTION),
+    }
+    let action = Action { key: "change", label: move label, main: false, msg: .Record }
+    Row { key: "shortcut", name: text.shortcut.clone(), value: move value, action: .Some(move action), below: move below, below_ink: ink }
+}
+
+priv fn folder_row(p: Panel) -> Row {
+    let text = strings(p.lang)
+    let words = bitemark.platform.system_words(p.lang == .Es)
+    let system = p.settings.folder.is_empty()
+    let action = if system {
+        Action { key: "choose", label: text.choose.clone(), main: false, msg: .PickFolder }
+    } else {
+        Action { key: "system", label: words.use_system_folder.clone(), main: false, msg: .SystemFolder }
+    }
+    let path = if system { short_home(p.system_folder, p.home) } else { short_home(p.settings.folder, p.home) }
+    let content = middle_cut(path, fitting(value_w(action.label), NAME_PT))
+    let below = if system { words.system_folder.clone() } else { text.chosen_by_you.clone() }
+    let value = Value.Words { content: move content, ink: TEXT }
+    Row { key: "folder", name: text.folder.clone(), value: move value, action: .Some(move action), below: move below }
+}
+
+priv fn screen_row(p: Panel) -> Row {
+    let text = strings(p.lang)
+    let name = text.screen_recording.clone()
+    if p.allowed {
+        return Row { key: "screen", name: move name, value: .Words { content: text.allowed.clone(), ink: GOOD } }
+    }
+    let words = bitemark.platform.system_words(p.lang == .Es)
+    let action = Action { key: "privacy", label: text.open_permissions.clone(), main: true, msg: .OpenPrivacy }
+    let value = Value.Words { content: text.missing_permission.clone(), ink: TEXT }
+    Row { key: "screen", name: move name, value: move value, action: .Some(move action), below: words.without_permission.clone(), below_ink: TEXT, missing: true }
+}
+
+/// The home folder written as `~`.
+priv fn short_home(path: str, home: str) -> str {
+    if home.is_empty() { return path.clone() }
+    if path == home { return "~" }
+    if !path.starts_with("$home/") { return path.clone() }
+    "~${path[home.len()..path.len()]}"
+}
+
+/// `content` with its middle replaced by `…` if it is longer than `max` characters. Most of
+/// what stays is the end.
+priv fn middle_cut(content: str, max: u64) -> str {
+    let starts: Vec<u64> = []
+    for i in 0..content.len() {
+        if content.is_char_boundary(i) { starts.push(i) }
+    }
+    let count = starts.len()
+    if count <= max || max < 2 { return content.clone() }
+    let head = (max - 1) / 3
+    let tail = max - 1 - head
+    "${content[0..starts[head]]}…${content[starts[count - tail]..content.len()]}"
+}
+
+priv fn char_count(content: str) -> u64 {
+    let count: u64 = 0
+    for _ in content.chars() {
+        count += 1
+    }
+    count
+}
+
+priv fn text_w(content: str, size: f32) -> f32 { (char_count(content).to_f32() * size * ADVANCE).ceil() }
+
+/// How many characters of `size` fit in `width`.
+priv fn fitting(width: f32, size: f32) -> u64 { (width / (size * ADVANCE)).floor().to_u64() }
+
+/// The width of a button, with the side padding of `button_style`.
+priv fn action_w(label: str) -> f32 { text_w(label, ACTION_PT) + 24.0 }
+
+/// The room of the value of a row that has a button with `label`.
+priv fn value_w(label: str) -> f32 { PANEL_W - 2.0 * SIDE_PAD - NAME_W - 2.0 * COLUMN_GAP - action_w(label) }
+
+/// `content` in lines that fit under the value and the button, cut at spaces.
+priv fn wrapped(content: str) -> Vec<str> {
+    let max = fitting(PANEL_W - 2.0 * SIDE_PAD - NAME_W - COLUMN_GAP, SOFT_PT)
+    let lines: Vec<str> = []
+    let line = ""
+    for word in content.split(" ") {
+        if line.is_empty() {
+            line = word.clone()
+        } else if char_count(line) + 1 + char_count(word) <= max {
+            line.push(" ")
+            line.push(word)
+        } else {
+            lines.push(line.clone())
+            line = word.clone()
+        }
+    }
+    if !line.is_empty() { lines.push(move line) }
+    lines
+}
+
+priv fn row_height(row: Row) -> f32 {
+    let main = 2.0 * ROW_PAD + BUTTON_H
+    if row.below.is_empty() { return main }
+    main + ROW_GAP + wrapped(row.below).len().to_f32() * SOFT_H
+}
+
+pub fn panel_height(p: Panel) -> f32 {
+    let all = rows(p)
+    let height = BAR_H + END_PAD
+    for i in 0..all.len() {
+        height += row_height(all[i])
+    }
+    // The lines between the rows.
+    height + (all.len() - 1).to_f32() * EDGE_H
+}
+
+pub fn draw_panel(p: Panel, mut v: ui.View<PanelMsg>) {
+    let root = v.style(ui.Style { pad: ui.Insets {}, bg: .Some(color(BACKGROUND)) })
+    v.col("root", ui.Box { w: .Fixed { pt: PANEL_W }, h: .Fixed { pt: panel_height(p) }, style: root }) { mut v =>
+        let surface = v.style(ui.Style { bg: .Some(color(SURFACE)) })
+        let pad = ui.Insets { left: TITLE_LEFT, top: EDGE_H }
+        v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: BAR_H - EDGE_H }, align: .Center, pad: pad, style: surface }) { mut v =>
+            label(mut v, "title", strings(p.lang).settings.clone(), TEXT, p.faces.regular, ACTION_PT)
+        }
+        separator(mut v, 0)
+        let all = rows(p)
+        for i in 0..all.len() {
+            if i > 0 { separator(mut v, i) }
+            panel_row(mut v, all[i], p.faces, p.recording)
+        }
+    }
+}
+
+priv fn separator(mut v: ui.View<PanelMsg>, ix: u64) {
+    let line = v.style(ui.Style { bg: .Some(color(RAISED)) })
+    v.col_at("separator", ix, ui.Box { w: .Fill, h: .Fixed { pt: EDGE_H } }) { mut v =>
+        v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: EDGE_H }, style: line })
+    }
+}
+
+priv fn label(mut v: ui.View<PanelMsg>, key: str, content: str, ink: bitemark.core.Rgb, face: u8, size: f32) {
+    let st = v.style(ui.Style { pad: ui.Insets {}, color: .Some(color(ink)), font: font_of(face, size) })
+    v.text(key, content, st)
+}
+
+priv fn panel_row(mut v: ui.View<PanelMsg>, row: Row, faces: Faces, recording: bool) {
+    let ground = v.style(ui.Style { bg: .Some(color(if row.missing { ERROR_GROUND } else { BACKGROUND })) })
+    let pad = ui.Insets { left: SIDE_PAD, right: SIDE_PAD, top: ROW_PAD, bottom: ROW_PAD }
+    v.col(row.key, ui.Box { w: .Fill, h: .Fixed { pt: row_height(row) }, gap: ROW_GAP, pad: pad, style: ground }) { mut v =>
+        v.row("main", ui.Box { w: .Fill, h: .Fixed { pt: BUTTON_H }, gap: COLUMN_GAP, align: .Center }) { mut v =>
+            v.col("name", ui.Box { w: .Fixed { pt: NAME_W } }) { mut v =>
+                label(mut v, "text", row.name.clone(), TEXT, faces.regular, NAME_PT)
+            }
+            value(mut v, row.value, faces.regular)
+            if row.action is .Some(action) { button(mut v, action, faces, recording) }
+        }
+        if !row.below.is_empty() {
+            let lines = wrapped(row.below)
+            let indent = ui.Insets { left: NAME_W + COLUMN_GAP }
+            v.col("below", ui.Box { w: .Fill }) { mut v =>
+                for i in 0..lines.len() {
+                    v.row_at("line", i, ui.Box { w: .Fill, h: .Fixed { pt: SOFT_H }, align: .Center, pad: indent }) { mut v =>
+                        label(mut v, "text", lines[i].clone(), row.below_ink, faces.regular, SOFT_PT)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn value(mut v: ui.View<PanelMsg>, content: Value, face: u8) {
+    let box = ui.Box { w: .Fill, h: .Fixed { pt: BUTTON_H }, gap: KEY_GAP, align: .Center }
+    match content {
+        .Keys(keys) => {
+            v.row("value", box) { mut v =>
+                for i in 0..keys.len() {
+                    v.row_at("key", i, ui.Box { w: .Hug }) { mut v => key_box(mut v, "box", keys[i].clone(), face) }
+                }
+            }
+        }
+        .Recording(hint) => {
+            let outline = v.style(ui.Style { border: .Some(color(ACTION)), border_w: 1.0 })
+            v.row("value", ui.Box { pad: ui.Insets { left: 8.0, right: 8.0 }, style: outline, ..box }) { mut v =>
+                label(mut v, "text", hint.clone(), IDLE, face, NAME_PT)
+            }
+        }
+        .Words { content: words, ink } => {
+            v.row("value", box) { mut v => label(mut v, "text", words.clone(), ink, face, NAME_PT) }
+        }
+    }
+}
+
+priv fn button(mut v: ui.View<PanelMsg>, action: Action, faces: Faces, recording: bool) {
+    let st = if action.main {
+        button_style(mut v, faces.bold, BACKGROUND, ACTION, ACTION_HOVER, bitemark.core.RED)
+    } else {
+        button_style(mut v, faces.regular, TEXT, RAISED, LINE, LINE)
+    }
+    let msg = action.msg
+    v.button_box(action.key, action.label.clone(), .Fixed { pt: action_w(action.label) }, .Fixed { pt: BUTTON_H }, st, msg)
+    // The keys of a new shortcut go to the button that asked for them, which has the focus.
+    if msg == .Record {
+        v.on_input { move event =>
+            if !recording { return .Pass }
+            match event.kind {
+                .Key { key, .. } => .Send(PanelMsg.Key { key: key, mods: event.mods }),
+                // A key without Cmd or Ctrl arrives as text.
+                .Text { text: typed } => .Send(PanelMsg.Key { key: .Char { ch: first_scalar(typed) }, mods: event.mods }),
+                _ => .Pass,
+            }
+        }
+    }
+}
+
+priv fn first_scalar(content: str) -> u32 {
+    for c in content.chars() {
+        let scalar: u32 = c
+        return scalar
+    }
+    0
+}

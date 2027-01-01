@@ -1,0 +1,325 @@
+namespace bitemark.app
+
+priv fn cmd_shift() -> ui.Mods { ui.Mods { shift: true, cmd: true } }
+
+priv fn chord(ch: u32, mods: ui.Mods) -> Judged { judge(ui.KeyIn.Char { ch: ch }, mods) }
+
+priv fn good(code: u32, mods: ui.Mods) -> Judged { Judged.Good(Shortcut { code: code, mods: mods }) }
+
+test "the key codes are the ones of the system header" {
+    let mods = cmd_shift()
+    // Not shift and cmd for the digits: the system takes some of them.
+    let other = ui.Mods { ctrl: true, opt: true }
+    let cases: [(u32, u32); 9] = [('a', 0), ('b', 11), ('1', 18), ('2', 19), ('5', 23), ('6', 22), ('0', 29), ('m', 46), ('z', 6)]
+    for (ch, code) in cases {
+        assert chord(ch, other) == good(code, other)
+    }
+    for (n, code) in [(1u8, 122u32), (2u8, 120u32), (5u8, 96u32), (10u8, 109u32), (12u8, 111u32)] {
+        assert judge(ui.KeyIn.F { n: n }, mods) == good(code, mods)
+    }
+    assert FIRST == Shortcut { code: 19, mods: cmd_shift() }
+    // No code and no name twice.
+    for i in 0..48u64 {
+        let (code, name, _) = KEYS[i]
+        for j in i + 1..48u64 {
+            let (other_code, other_name, _) = KEYS[j]
+            assert code != other_code && name != other_name
+        }
+    }
+}
+
+test "a letter or a digit needs two modifiers with cmd or ctrl" {
+    assert chord('c', ui.Mods { cmd: true }) == .NeedsModifier
+    assert chord('c', ui.Mods {}) == .NeedsModifier
+    assert chord('C', ui.Mods { shift: true }) == .NeedsModifier
+    assert chord('a', ui.Mods { shift: true, opt: true }) == .NeedsModifier
+    assert chord('a', ui.Mods { ctrl: true, opt: true }) == good(0, ui.Mods { ctrl: true, opt: true })
+    assert chord('A', ui.Mods { cmd: true, opt: true }) == good(0, ui.Mods { cmd: true, opt: true })
+}
+
+test "a function key is good alone and other keys are not keys" {
+    assert judge(ui.KeyIn.F { n: 1 }, ui.Mods {}) == good(122, ui.Mods {})
+    assert judge(ui.KeyIn.F { n: 13 }, cmd_shift()) == .NotAKey
+    assert judge(.Space, cmd_shift()) == .NotAKey
+    assert judge(.Enter, cmd_shift()) == .NotAKey
+    assert chord('!', cmd_shift()) == .NotAKey
+    assert chord('ñ', ui.Mods {}) == .NotAKey
+}
+
+test "the chords of the system are taken" {
+    let digits: [u32; 3] = ['3', '4', '5']
+    for ch in digits {
+        assert chord(ch, cmd_shift()) == .Taken
+        assert chord(ch, ui.Mods { ctrl: true, shift: true, cmd: true }) == .Taken
+    }
+    assert chord('h', ui.Mods { opt: true, cmd: true }) == .Taken
+    assert chord('f', ui.Mods { ctrl: true, cmd: true }) == .Taken
+    assert chord('q', ui.Mods { ctrl: true, cmd: true }) == .Taken
+    assert chord('h', cmd_shift()) != .Taken
+    assert chord('3', ui.Mods { opt: true, cmd: true }) != .Taken
+}
+
+test "a shortcut is shown with its modifiers in order" {
+    let shortcut = Shortcut { code: 0, mods: ui.Mods { cmd: true, shift: true, opt: true, ctrl: true } }
+    assert shown(shortcut) == ["⌃", "⌥", "⇧", "⌘", "A"]
+    assert shown(FIRST) == ["⇧", "⌘", "2"]
+    assert shown(Shortcut { code: 122, mods: ui.Mods {} }) == ["F1"]
+}
+
+priv fn same(a: Settings, b: Settings) -> bool { a.shortcut == b.shortcut && a.folder == b.folder }
+
+test "the settings go to a text and back" {
+    assert written_settings(Settings {}) == "shortcut=shift+cmd+2\n"
+    let set = Settings { shortcut: Shortcut { code: 11, mods: ui.Mods { ctrl: true, opt: true } }, folder: "/Users/a b/x=y " }
+    assert written_settings(set) == "shortcut=ctrl+opt+b\nfolder=/Users/a b/x=y \n"
+    assert same(read_settings(written_settings(set)), set)
+    let function = Settings { shortcut: Shortcut { code: 111, mods: ui.Mods {} } }
+    assert written_settings(function) == "shortcut=f12\n"
+    assert same(read_settings(written_settings(function)), function)
+}
+
+test "reading never fails and keeps the defaults for what is wrong" {
+    assert same(read_settings(""), Settings {})
+    assert same(read_settings("nonsense\ncolor=red\nshortcut=cmd+opt+a"), Settings { shortcut: Shortcut { code: 0, mods: ui.Mods { opt: true, cmd: true } } })
+    for bad in ["", "cmd+c", "shift+cmd+4", "hyper+cmd+a", "shift+cmd+A", "shift+cmd+", "shift+cmd+f13", "+", "a"] {
+        assert same(read_settings("shortcut=$bad\n"), Settings {})
+    }
+    assert read_settings("folder=relative/path\n").folder == ""
+    assert read_settings("folder=\n").folder == ""
+}
+
+test "store creates the folder and load reads it back" {
+    provide { std.sys.MemFs } {
+        assert same(load("/conf"), Settings {})
+        let set = Settings { shortcut: Shortcut { code: 0, mods: cmd_shift() }, folder: "/shots" }
+        store("/conf", set)?
+        assert std.sys.Fs.read_text("/conf/settings")? == written_settings(set)
+        assert same(load("/conf"), set)
+        store("/conf", Settings {})?
+        assert same(load("/conf"), Settings {})
+        // Only one level is created.
+        assert (try store("/missing/conf", set)).is_err()
+    }
+}
+
+/// The screen and what it wished for.
+priv struct Probe { panel: Panel, wishes: Vec<Wish> = [] }
+
+priv fn panel(lang: Lang = .Es, allowed: bool = true) -> Panel {
+    Panel {
+        settings: Settings {},
+        system_folder: "/Users/ana/media/captures",
+        home: "/Users/ana",
+        allowed: allowed,
+        faces: Faces {},
+        lang: lang,
+    }
+}
+
+priv fn probe_draw(s: Probe, mut v: ui.View<PanelMsg>) { draw_panel(s.panel, mut v) }
+
+priv fn probe_step(mut s: Probe, move msg: PanelMsg, move cmds: ui.Cmds<PanelMsg>) -> ui.Cmds<PanelMsg> {
+    s.wishes.push(on_panel(mut s.panel, msg))
+    cmds
+}
+
+priv fn window() -> ui.Scene<PanelMsg> {
+    let w = ui.Scene.open<PanelMsg>(1024u64, PANEL_W, 400.0)
+    w.prefer(.Instant)
+    w
+}
+
+priv fn turn_of(mut w: ui.Scene<PanelMsg>, s: Probe) {
+    let text = ui.OutlineText {}
+    let sh = ui.Window.headless(.Dark)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, text, probe_draw)
+}
+
+priv fn give(mut w: ui.Scene<PanelMsg>, mut s: Probe, ev: ui.Input) {
+    w.input_with(mut s, ev, probe_draw, probe_step)
+    turn_of(mut w, s)
+}
+
+priv fn node(mut w: ui.Scene<PanelMsg>, row: str, place: str, key: str) -> ui.Rect {
+    let .Some(r) = w.rect_of(ui.key("root").child(row).child(place).child(key)) else {
+        assert false
+        return ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    }
+    r
+}
+
+priv fn press_button(mut w: ui.Scene<PanelMsg>, mut s: Probe, row: str, key: str) {
+    let r = node(mut w, row, "main", key)
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    give(mut w, mut s, .Down { x: x, y: y })
+    give(mut w, mut s, .Up { x: x, y: y })
+}
+
+priv fn key_down(mut w: ui.Scene<PanelMsg>, mut s: Probe, key: ui.KeyIn, mods: ui.Mods) {
+    give(mut w, mut s, .Key { key: key, mods: mods })
+}
+
+priv fn last_wish(s: Probe) -> Wish {
+    if s.wishes.is_empty() { return .None }
+    s.wishes[s.wishes.len() - 1]
+}
+
+test "a click starts recording and the keys reach the screen" {
+    let probe = Probe { panel: panel() }
+    let w = window()
+    turn_of(mut w, probe)
+    press_button(mut w, mut probe, "shortcut", "change")
+    assert probe.panel.recording
+    assert last_wish(probe) == .Listen
+    // A letter alone arrives as text.
+    give(mut w, mut probe, .Commit { text: "a", composed: false })
+    assert probe.panel.refused == .Some(.NeedsModifier)
+    assert probe.panel.recording && last_wish(probe) == .None
+    key_down(mut w, mut probe, .Char { ch: 'c' }, ui.Mods { cmd: true })
+    assert probe.panel.refused == .Some(.NeedsModifier)
+    key_down(mut w, mut probe, .Space, ui.Mods {})
+    assert probe.panel.refused == .Some(.NotAKey)
+    assert probe.panel.recording
+    key_down(mut w, mut probe, .Char { ch: '4' }, cmd_shift())
+    assert probe.panel.refused == .Some(.Taken)
+    assert probe.panel.recording
+    key_down(mut w, mut probe, .Char { ch: 'b' }, cmd_shift())
+    assert last_wish(probe) == .Use(Shortcut { code: 11, mods: cmd_shift() })
+    assert !probe.panel.recording && probe.panel.refused.is_none()
+    // The app decides whether the setting changes.
+    assert probe.panel.settings.shortcut == FIRST
+    let count = probe.wishes.len()
+    key_down(mut w, mut probe, .Char { ch: 'b' }, cmd_shift())
+    assert probe.wishes.len() == count
+}
+
+test "Escape and Cancel stop recording" {
+    let probe = Probe { panel: panel() }
+    let w = window()
+    turn_of(mut w, probe)
+    press_button(mut w, mut probe, "shortcut", "change")
+    key_down(mut w, mut probe, .Escape, ui.Mods {})
+    assert !probe.panel.recording && last_wish(probe) == .Listen
+    press_button(mut w, mut probe, "shortcut", "change")
+    assert probe.panel.recording
+    press_button(mut w, mut probe, "shortcut", "change")
+    assert !probe.panel.recording && last_wish(probe) == .Listen
+}
+
+test "a key while not recording does nothing" {
+    let state = panel()
+    assert on_panel(mut state, .Key { key: ui.KeyIn.F { n: 1 }, mods: ui.Mods {} }) == .None
+    assert !state.recording && state.refused.is_none()
+}
+
+test "the other buttons wish what they say" {
+    let probe = Probe { panel: panel(.En, false) }
+    let w = window()
+    turn_of(mut w, probe)
+    press_button(mut w, mut probe, "folder", "choose")
+    assert last_wish(probe) == .PickFolder
+    press_button(mut w, mut probe, "screen", "privacy")
+    assert last_wish(probe) == .OpenPrivacy
+    probe.panel.settings.folder = "/shots"
+    turn_of(mut w, probe)
+    press_button(mut w, mut probe, "folder", "system")
+    assert last_wish(probe) == .SystemFolder
+}
+
+priv fn words_of(value: Value) -> str {
+    match value {
+        .Keys(keys) => std.text.join(keys, " "),
+        .Recording(hint) => hint.clone(),
+        .Words { content, .. } => content.clone(),
+    }
+}
+
+/// Every text of the screen: for each row its name, value, button and the line below.
+priv fn said(p: Panel) -> str {
+    let out = ""
+    for row in rows(p) {
+        let button = if row.action is .Some(action) { action.label.clone() } else { "" }
+        out.push("${row.name}|${words_of(row.value)}|$button|${row.below}\n")
+    }
+    out
+}
+
+test "the screen says each state in Spanish" {
+    let words = bitemark.platform.system_words(true)
+    let state = panel()
+    assert said(state) == "Atajo|⇧ ⌘ 2|Cambiar|Captura desde cualquier app.\nCarpeta|~/media/captures|Elegir…|${words.system_folder}\nGrabar pantalla|permitido||\n"
+    state.recording = true
+    state.settings.folder = "/shots"
+    state.allowed = false
+    assert said(state) == "Atajo|apretá las teclas…|Cancelar|Escape cancela.\nCarpeta|/shots|${words.use_system_folder}|Elegida por vos.\nGrabar pantalla|falta el permiso|Abrir permisos|${words.without_permission}\n"
+    assert strings(.Es).settings == "Ajustes"
+    for (refused, line) in [(Refusal.NeedsModifier, "Usá dos o más antes de la letra, como ⇧⌘."), (Refusal.NotAKey, "Terminá con una letra, un número o F1 a F12."), (Refusal.Taken, words.shortcut_taken.clone()), (Refusal.NotRegistered, "No se pudo usar esa combinación."), (Refusal.NotStored, "No se pudo guardar el ajuste.")] {
+        state.refused = .Some(refused)
+        let row = shortcut_row(state)
+        assert row.below == line && row.below_ink == ACTION
+    }
+}
+
+test "the screen says each state in English" {
+    let words = bitemark.platform.system_words(false)
+    let state = panel(.En)
+    assert said(state) == "Shortcut|⇧ ⌘ 2|Change|Captures from any app.\nFolder|~/media/captures|Choose…|${words.system_folder}\nScreen recording|allowed||\n"
+    state.recording = true
+    state.settings.folder = "/shots"
+    state.allowed = false
+    assert said(state) == "Shortcut|press the keys…|Cancel|Escape cancels.\nFolder|/shots|${words.use_system_folder}|Chosen by you.\nScreen recording|missing permission|Open permissions|${words.without_permission}\n"
+    assert strings(.En).settings == "Settings"
+    for (refused, line) in [(Refusal.NeedsModifier, "Use two or more before the letter, like ⇧⌘."), (Refusal.NotAKey, "End with a letter, a number or F1 to F12."), (Refusal.Taken, words.shortcut_taken.clone()), (Refusal.NotRegistered, "That combination could not be used."), (Refusal.NotStored, "The setting could not be saved.")] {
+        state.refused = .Some(refused)
+        assert shortcut_row(state).below == line
+    }
+}
+
+test "the home is a tilde and a long path is cut in the middle" {
+    assert short_home("/Users/ana", "/Users/ana") == "~"
+    assert short_home("/Users/anabel/x", "/Users/ana") == "/Users/anabel/x"
+    assert short_home("/shots", "") == "/shots"
+    assert middle_cut("abcdefghij", 10) == "abcdefghij"
+    assert middle_cut("abcdefghij", 7) == "ab…ghij"
+    assert middle_cut("ñandú/ñandú", 7) == "ña…andú"
+    let state = panel()
+    state.settings.folder = "/Users/ana/code/work/evidencia/soporte/capturas-de-pantalla-2026"
+    let path = words_of(folder_row(state).value)
+    assert path.starts_with("~/") && path.contains("…") && path.ends_with("pantalla-2026")
+}
+
+test "nothing is cut at the width of the screen" {
+    for lang in [Lang.En, Lang.Es] {
+        for state in 0..8u64 {
+            let p = panel(lang, state % 2 == 0)
+            p.recording = state / 2 % 2 == 1
+            if state / 4 == 1 { p.settings.folder = "/Users/ana/code/work/evidencia/soporte/capturas-de-pantalla-2026" }
+            for row in rows(p) {
+                assert text_w(row.name, NAME_PT) <= NAME_W
+                let room = if row.action is .Some(action) { value_w(action.label) } else { PANEL_W - 2.0 * SIDE_PAD - NAME_W - COLUMN_GAP }
+                match row.value {
+                    .Keys(_) => {}
+                    .Recording(hint) => assert text_w(hint, NAME_PT) + 16.0 <= room,
+                    .Words { content, .. } => assert text_w(content, NAME_PT) <= room,
+                }
+                for line in wrapped(row.below) {
+                    assert text_w(line, SOFT_PT) <= PANEL_W - 2.0 * SIDE_PAD - NAME_W - COLUMN_GAP
+                }
+            }
+            let w = window()
+            let probe = Probe { panel: move p }
+            turn_of(mut w, probe)
+            let button = node(mut w, "shortcut", "main", "change")
+            assert button.x + button.w == PANEL_W - 26.0
+            assert node(mut w, "shortcut", "main", "value").x == 192.0
+            let .Some(last) = w.rect_of(ui.key("root").child("screen")) else {
+                assert false
+                return
+            }
+            assert last.x + last.w == PANEL_W
+            assert last.y + last.h + 12.0 == panel_height(probe.panel)
+        }
+    }
+}

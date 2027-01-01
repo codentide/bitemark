@@ -1,0 +1,27 @@
+namespace bitemark.platform
+
+/// The texts of the program that name the system.
+pub struct SystemWords {
+    pub shortcut_taken: str,
+    pub system_folder: str,
+    pub use_system_folder: str,
+    pub without_permission: str,
+}
+
+pub fn system_words(lang_is_spanish: bool) -> SystemWords {
+    if lang_is_spanish {
+        SystemWords {
+            shortcut_taken: "Esa es de macOS. Elegí otra.",
+            system_folder: "La que macOS usa para sus capturas.",
+            use_system_folder: "Usar la de macOS",
+            without_permission: "Sin él, macOS no deja capturar las otras ventanas. Activá Bitemark en la lista, salí desde el menú de arriba y volvé a abrirla.",
+        }
+    } else {
+        SystemWords {
+            shortcut_taken: "That one belongs to macOS. Pick another.",
+            system_folder: "The one macOS uses for its captures.",
+            use_system_folder: "Use the one of macOS",
+            without_permission: "Without it, macOS does not let you capture other windows. Turn Bitemark on in the list, quit it from the menu bar and open it again.",
+        }
+    }
+}
