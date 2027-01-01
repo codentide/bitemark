@@ -111,8 +111,13 @@ function example() {
 function layout() {
   const W = mat.clientWidth, H = mat.clientHeight, air = W < 600 ? 16 : 32, w = Math.min(880, W - air * 2), h = H - air * 2;
   if (w === size.w && h === size.h) return draw();
+  // The marks keep pointing at the same place of the capture, which is drawn again with the new size.
+  const move = ([x, y]) => [x * w / size.w, y * h / size.h];
+  if (!first) for (const m of marks) { m.a = move(m.a); if (m.b) m.b = move(m.b); }
+  if (typing) typing.a = move(typing.a);
   size = { w, h }; origin = [Math.round((W - w) / 2), air];
   if (first) example();
+  if (typing) { typing.box.style.left = `${typing.a[0] + origin[0]}px`; typing.box.style.top = `${typing.a[1] + origin[1]}px`; }
   draw();
 }
 function touched() { first = false; saved = false; $('#said').textContent = ''; }
@@ -131,8 +136,8 @@ function write(a) {
 }
 function done(keep) {
   if (!typing) return;
-  const { a, box } = typing, text = box.textContent.replace(/\s+/g, ' ').trim();
-  typing = null; box.remove();
+  const { a, box } = typing, text = box.textContent.replace(/\s+/g, ' ').trim(), focused = document.activeElement === box;
+  typing = null; box.remove(); if (focused) hold();
   if (keep && text) { touched(); marks.push({ kind: 'text', a, text }); }
   draw();
 }
@@ -140,7 +145,7 @@ view.onpointerdown = e => {
   if (e.button) return;
   e.preventDefault(); const a = place(e);
   if (tool === 'text') return typing ? done(true) : write(a);
-  done(true); view.setPointerCapture(e.pointerId); draft = { kind: tool, a, b: a };
+  done(true); hold(); view.setPointerCapture(e.pointerId); draft = { kind: tool, a, b: a };
 };
 view.onpointermove = e => { if (draft) { draft.b = place(e); draw(); } };
 // Below 8 points a drag is mostly jitter.
@@ -189,6 +194,9 @@ $('#save').onclick = async () => {
   a.href = url; a.download = 'bitemark.png'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   saved = true; draw();
 };
+// The shortcuts only work with the focus in the editor. Some browsers do not give it to a button that is clicked.
+function hold() { const e = $('#editor'); if (!e.contains(document.activeElement)) e.focus({ preventScroll: true }); }
+$('#editor').addEventListener('click', () => { if (!typing) hold(); });
 $('#editor').onkeydown = e => {
   if (!(e.metaKey || e.ctrlKey) || typing) return;
   const act = { z: undo, c: copyImage, s: () => $('#save').click() }[e.key.toLowerCase()];
