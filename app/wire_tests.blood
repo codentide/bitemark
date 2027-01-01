@@ -1,7 +1,7 @@
 namespace bitemark.app
 
 priv fn chosen() -> Settings {
-    Settings { shortcut: Shortcut { code: 11, mods: ui.Mods { ctrl: true, opt: true } }, folder: "/Users/a b/x\ty ", after: After { save: true } }
+    Settings { shortcut: Shortcut { code: 11, mods: ui.Mods { ctrl: true, opt: true } }, folder: "/Users/a b/x\ty ", after: After { save: true }, close: false }
 }
 
 test "each message to the editor is a line, and reads back" {
@@ -16,8 +16,8 @@ test "each message to the editor is a line, and reads back" {
         (.Settings { allowed: false }, "settings\t0"),
         (.Held { held: true, allowed: false }, "held\t1\t0"),
         (.Held { held: false, allowed: true }, "held\t0\t1"),
-        (.Keep(Settings {}), "keep\tshift+cmd+2\tshow+copy\t"),
-        (.Keep(chosen()), "keep\tctrl+opt+b\tshow+copy+save\t/Users/a b/x\ty "),
+        (.Keep(Settings {}), "keep\tshift+cmd+2\tshow+copy\t1\t"),
+        (.Keep(chosen()), "keep\tctrl+opt+b\tshow+copy+save\t0\t/Users/a b/x\ty "),
         (.Quit, "quit"),
     ]
     for i in 0..cases.len() {
@@ -36,8 +36,9 @@ test "each message to the resident is a line, and reads back" {
         (.Record, "record"),
         (.Listen, "listen"),
         (.Use(FIRST), "use\tshift+cmd+2"),
-        (.Keep(Settings {}), "keep\tshift+cmd+2\tshow+copy\t"),
-        (.Keep(chosen()), "keep\tctrl+opt+b\tshow+copy+save\t/Users/a b/x\ty "),
+        (.Keep(Settings {}), "keep\tshift+cmd+2\tshow+copy\t1\t"),
+        (.Keep(chosen()), "keep\tctrl+opt+b\tshow+copy+save\t0\t/Users/a b/x\ty "),
+        (.Bite, "bite"),
         (.Stay, "stay"),
         (.Quit, "quit"),
     ]
@@ -52,13 +53,13 @@ test "each message to the resident is a line, and reads back" {
 }
 
 test "any other line to the editor reads as none" {
-    for line in ["", "got", "Expect", "expect\t", "quit\t1", "open", "open\t/a", "open\t/a\tb.png", "open\t/a\tb\t/c", "settings", "settings\t", "settings\t2", "settings\t1\t", "held", "held\ttrue", "held\t1", "held\t1\t", "held\t1\t2", "held\t1\t0\t", "keep", "keep\tshift+cmd+2\tcopy", "keep\tcmd+c\tcopy\t", "keep\tshift+cmd+2\t\t"] {
+    for line in ["", "got", "Expect", "expect\t", "quit\t1", "open", "open\t/a", "open\t/a\tb.png", "open\t/a\tb\t/c", "settings", "settings\t", "settings\t2", "settings\t1\t", "held", "held\ttrue", "held\t1", "held\t1\t", "held\t1\t2", "held\t1\t0\t", "keep", "keep\tshift+cmd+2\tcopy", "keep\tshift+cmd+2\tcopy\t", "keep\tshift+cmd+2\tcopy\t1", "keep\tshift+cmd+2\tcopy\t2\t", "keep\tcmd+c\tcopy\t1\t", "keep\tshift+cmd+2\t\t1\t"] {
         assert editor_message(line).is_none()
     }
 }
 
 test "any other line to the resident reads as none, and a bad shortcut too" {
-    for line in ["", "expect", "got\t", "use", "use\t", "use\tcmd+c", "use\tshift+cmd+4", "use\tshift+cmd+2\t", "keep", "keep\tshift+cmd+2", "keep\tshift+cmd+2\tcopy", "keep\tcmd+c\tcopy\t", "keep\t\tcopy\t", "keep\tshift+cmd+2\t\t", "keep\tshift+cmd+2\tpaint\t/x"] {
+    for line in ["", "expect", "got\t", "use", "use\t", "use\tcmd+c", "use\tshift+cmd+4", "use\tshift+cmd+2\t", "keep", "keep\tshift+cmd+2", "keep\tshift+cmd+2\tcopy", "keep\tshift+cmd+2\tcopy\t/x", "keep\tcmd+c\tcopy\t1\t", "keep\t\tcopy\t1\t", "keep\tshift+cmd+2\t\t1\t", "keep\tshift+cmd+2\tpaint\t1\t/x", "bite\t"] {
         assert resident_message(line).is_none()
     }
 }

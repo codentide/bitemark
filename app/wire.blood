@@ -7,8 +7,8 @@ namespace bitemark.app
 /// settings that hold, whether or not they are stored.
 @derive(Eq) pub enum ToEditor { Expect, Cancelled, Open { path: str, saved: str }, OpenFile, Paste, Settings { allowed: bool }, Held { held: bool, allowed: bool }, Keep(Settings), Quit }
 
-/// What the editor answers.
-@derive(Eq) pub enum ToResident { Got, Record, Listen, Use(Shortcut), Keep(Settings), Stay, Quit }
+/// What the editor answers. `Bite` says that an image was copied as its editor closes.
+@derive(Eq) pub enum ToResident { Got, Record, Listen, Use(Shortcut), Keep(Settings), Bite, Stay, Quit }
 
 pub fn editor_line(m: ToEditor) -> str {
     match m {
@@ -67,6 +67,7 @@ pub fn resident_line(m: ToResident) -> str {
         .Listen => "listen",
         .Use(shortcut) => "use\t${written_shortcut(shortcut)}",
         .Keep(s) => written_keep(s),
+        .Bite => "bite",
         .Stay => "stay",
         .Quit => "quit",
     }
@@ -78,6 +79,7 @@ pub fn resident_message(line: str) -> Option<ToResident> {
         "got" => return .Some(.Got),
         "record" => return .Some(.Record),
         "listen" => return .Some(.Listen),
+        "bite" => return .Some(.Bite),
         "stay" => return .Some(.Stay),
         "quit" => return .Some(.Quit),
         _ => {}
@@ -97,20 +99,22 @@ pub fn resident_message(line: str) -> Option<ToResident> {
 }
 
 priv fn written_keep(s: Settings) -> str {
-    "keep\t${written_shortcut(s.shortcut)}\t${written_after(s.after)}\t${s.folder}"
+    "keep\t${written_shortcut(s.shortcut)}\t${written_after(s.after)}\t${written_flag(s.close)}\t${s.folder}"
 }
 
 /// The fields of a `keep` line, or none if one of them is not valid.
 priv fn read_keep(fields: str) -> Option<Settings> {
     let .Some((keys, more)) = split_tab(fields) else { return .None }
-    let .Some((steps, folder)) = split_tab(more) else { return .None }
+    let .Some((steps, rest)) = split_tab(more) else { return .None }
+    let .Some((flag, folder)) = split_tab(rest) else { return .None }
     let .Some(shortcut) = read_shortcut(keys) else { return .None }
     let .Some(after) = read_after(steps) else { return .None }
-    .Some(Settings { shortcut: shortcut, folder: folder.clone(), after: after })
+    let .Some(close) = read_flag(flag) else { return .None }
+    .Some(Settings { shortcut: shortcut, folder: folder.clone(), after: after, close: close })
 }
 
 /// Settings of its own, to be carried by a message.
-priv fn duplicate(s: Settings) -> Settings { Settings { shortcut: s.shortcut, folder: s.folder.clone(), after: s.after } }
+priv fn duplicate(s: Settings) -> Settings { Settings { shortcut: s.shortcut, folder: s.folder.clone(), after: s.after, close: s.close } }
 
 /// What comes before the first tab, and what follows it.
 priv fn split_tab(content: str) -> Option<(str, str)> {

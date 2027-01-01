@@ -232,6 +232,8 @@ Decidido por Marco:
 
 - Ajustes dice qué hacer al capturar: Mostrar, Copiar y Guardar. De fábrica, Mostrar y Copiar.
 - El ícono de la barra de menú muerde cada vez que algo se copió o se guardó.
+- Ajustes también dice si copiar desde el editor lo cierra, como en Shottr. De fábrica, sí. Si la copia falla, queda abierto. Al
+  cerrarse, las marcas ya no se pueden editar, y muerde el ícono en vez del botón.
 - No hay texto de color suelto. La fila del permiso sale solo si falta, y "guardado" y "sin guardar" van en gris y blanco.
 
 Cómo funciona:

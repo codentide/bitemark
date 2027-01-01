@@ -444,6 +444,7 @@ priv fn from_editor(mut r: Resident, move message: ToResident) needs { std.sys.F
                 if held != r.settings.shortcut { hold_wanted(mut r) }
             }
         }
+        .Bite => Machine.bite(),
         .Stay => r.quitting = false
         .Quit => {
             // A capture was taken while the editor was leaving: another one gets it.

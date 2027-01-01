@@ -110,6 +110,15 @@ test "what is done after a capture goes to its line and back" {
     }
 }
 
+test "closing after a copy is on until its line says otherwise" {
+    let off = Settings { close: false, folder: "/shots" }
+    assert written_settings(off) == "shortcut=shift+cmd+2\nafter=show+copy\nclose=0\nfolder=/shots\n"
+    assert same(read_settings(written_settings(off)), off)
+    for content in ["", "after=copy\n", "close=1\n", "close=\n", "close=00\n"] {
+        assert read_settings(content).close
+    }
+}
+
 test "store creates the folder and load reads it back" {
     provide { std.sys.MemFs } {
         assert same(load("/conf"), Settings {})
@@ -284,6 +293,32 @@ test "a tick changes what is done and wishes to keep it" {
     assert !state.last_one
 }
 
+test "the tick of closing goes on and off, and wishes to keep it" {
+    let probe = Probe { panel: panel() }
+    let w = window()
+    turn_of(mut w, probe)
+    for on in [false, true] {
+        let .Some(r) = w.rect_of(ui.key("root").child("close").child("main").child("value").child("close").child("hit")) else {
+            assert false
+            return
+        }
+        give(mut w, mut probe, .Down { x: r.x + 9.0, y: r.y + r.h / 2.0 })
+        give(mut w, mut probe, .Up { x: r.x + 9.0, y: r.y + r.h / 2.0 })
+        assert last_wish(probe) == .Keep && probe.panel.settings.close == on
+        assert probe.panel.settings.after == After {}
+    }
+    probe.panel.settings.close = false
+    assert close_row(probe.panel).below == "El editor queda abierto para seguir marcando."
+    // The window keeps its size: each text is one line.
+    for lang in [Lang.En, Lang.Es] {
+        assert wrapped(strings(lang).closes).len() == 1 && wrapped(strings(lang).stays_open).len() == 1
+    }
+    // It also ends a recording.
+    let _ = on_panel(mut probe.panel, .Record)
+    let _ = on_panel(mut probe.panel, .ToggleClose)
+    assert !probe.panel.recording
+}
+
 test "the last tick does not go off, until the next press" {
     let state = panel()
     state.settings.after = after(false, true, false)
@@ -329,7 +364,7 @@ test "the height follows the permission and not the ticks" {
         let lacking = panel(lang, false)
         let high = panel_height(given)
         let taller = panel_height(lacking)
-        assert rows(given).len() == 3 && rows(lacking).len() == 4
+        assert rows(given).len() == 4 && rows(lacking).len() == 5
         assert taller == high + EDGE_H + row_height(screen_row(lacking))
         for set in sets() {
             given.settings.after = set
@@ -415,6 +450,7 @@ priv fn words_of(value: Value) -> str {
         .Recording(hint) => hint.clone(),
         .Words { content, .. } => content.clone(),
         .Ticks(after) => written_after(after),
+        .Closing(on) => if on { "close" } else { "open" },
     }
 }
 
@@ -431,11 +467,11 @@ priv fn said(p: Panel) -> str {
 test "the screen says each state in Spanish" {
     let words = bitemark.platform.system_words(true)
     let state = panel()
-    assert said(state) == "Atajo|⇧ ⌘ 2|Cambiar|Captura desde cualquier app.\nAl capturar|show+copy||Ya podés pegar mientras se abre el editor.\nCarpeta|~/media/captures|Elegir…|${words.system_folder}\n"
+    assert said(state) == "Atajo|⇧ ⌘ 2|Cambiar|Captura desde cualquier app.\nAl capturar|show+copy||Ya podés pegar mientras se abre el editor.\nAl copiar|close||⌘C copia con tus marcas y cierra el editor.\nCarpeta|~/media/captures|Elegir…|${words.system_folder}\n"
     state.recording = true
     state.settings.folder = "/shots"
     state.allowed = false
-    assert said(state) == "Atajo|apretá las teclas…|Cancelar|Escape cancela.\nAl capturar|show+copy||Ya podés pegar mientras se abre el editor.\nCarpeta|/shots|${words.use_system_folder}|Elegida por vos.\nGrabar pantalla|falta el permiso|Abrir permisos|${words.without_permission}\n"
+    assert said(state) == "Atajo|apretá las teclas…|Cancelar|Escape cancela.\nAl capturar|show+copy||Ya podés pegar mientras se abre el editor.\nAl copiar|close||⌘C copia con tus marcas y cierra el editor.\nCarpeta|/shots|${words.use_system_folder}|Elegida por vos.\nGrabar pantalla|falta el permiso|Abrir permisos|${words.without_permission}\n"
     assert strings(.Es).settings == "Ajustes"
     for (refused, line) in [(Refusal.NeedsModifier, "Usá dos o más antes de la letra, como ⇧⌘."), (Refusal.NotAKey, "Terminá con una letra, un número o F1 a F12."), (Refusal.Taken, words.shortcut_taken.clone()), (Refusal.NotRegistered, "No se pudo usar esa combinación."), (Refusal.NotStored, "No se pudo guardar el ajuste.")] {
         state.refused = .Some(refused)
@@ -447,11 +483,11 @@ test "the screen says each state in Spanish" {
 test "the screen says each state in English" {
     let words = bitemark.platform.system_words(false)
     let state = panel(.En)
-    assert said(state) == "Shortcut|⇧ ⌘ 2|Change|Captures from any app.\nAfter capture|show+copy||You can paste while the editor opens.\nFolder|~/media/captures|Choose…|${words.system_folder}\n"
+    assert said(state) == "Shortcut|⇧ ⌘ 2|Change|Captures from any app.\nAfter capture|show+copy||You can paste while the editor opens.\nAfter copying|close||⌘C copies with your marks and closes it.\nFolder|~/media/captures|Choose…|${words.system_folder}\n"
     state.recording = true
     state.settings.folder = "/shots"
     state.allowed = false
-    assert said(state) == "Shortcut|press the keys…|Cancel|Escape cancels.\nAfter capture|show+copy||You can paste while the editor opens.\nFolder|/shots|${words.use_system_folder}|Chosen by you.\nScreen recording|missing permission|Open permissions|${words.without_permission}\n"
+    assert said(state) == "Shortcut|press the keys…|Cancel|Escape cancels.\nAfter capture|show+copy||You can paste while the editor opens.\nAfter copying|close||⌘C copies with your marks and closes it.\nFolder|/shots|${words.use_system_folder}|Chosen by you.\nScreen recording|missing permission|Open permissions|${words.without_permission}\n"
     assert strings(.En).settings == "Settings"
     for (refused, line) in [(Refusal.NeedsModifier, "Use two or more before the letter, like ⇧⌘."), (Refusal.NotAKey, "End with a letter, a number or F1 to F12."), (Refusal.Taken, words.shortcut_taken.clone()), (Refusal.NotRegistered, "That combination could not be used."), (Refusal.NotStored, "The setting could not be saved.")] {
         state.refused = .Some(refused)
@@ -485,6 +521,7 @@ test "nothing is cut at the width of the screen" {
                     .Keys(_) => {}
                     .Recording(hint) => assert text_w(hint, NAME_PT) + 16.0 <= room,
                     .Words { content, .. } => assert text_w(content, NAME_PT) <= room,
+                    .Closing(_) => assert tick_w(strings(lang).close_it) <= room,
                     .Ticks(_) => {
                         let text = strings(lang)
                         assert tick_w(text.show) + tick_w(text.copy) + tick_w(text.save) + 2.0 * TICKS_GAP <= room

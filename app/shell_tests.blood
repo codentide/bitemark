@@ -187,7 +187,7 @@ test "a tick is stored and passed on, and the last one is not" {
         assert d.jobs.len() == 1 && d.jobs[0] == .Wish(.Keep)
         do_wishes(mut d)
         assert load("/config").after == After { show: false }
-        assert heard_back() == ["keep\tshift+cmd+2\tcopy\t"]
+        assert heard_back() == ["keep\tshift+cmd+2\tcopy\t1\t"]
         step(mut d, .Panel(.Toggle(.Copy)))
         assert d.jobs.is_empty()
         // It ends the recording, and the hotkey comes back.
@@ -196,7 +196,7 @@ test "a tick is stored and passed on, and the last one is not" {
         step(mut d, .Panel(.Toggle(.Save)))
         assert d.jobs.len() == 2 && d.jobs[0] == .Wish(.Listen) && d.jobs[1] == .Wish(.Keep)
         do_wishes(mut d)
-        assert heard_back() == ["record", "listen", "keep\tshift+cmd+2\tcopy+save\t"]
+        assert heard_back() == ["record", "listen", "keep\tshift+cmd+2\tcopy+save\t1\t"]
         assert load("/config").after == After { show: false, save: true }
     }
 }
@@ -241,7 +241,7 @@ test "a new shortcut is stored once the resident program holds it" {
         assert d.panel.settings.shortcut == NEXT
         assert !d.panel.recording && d.panel.refused == .None
         assert load("/config").shortcut == NEXT
-        assert heard_back() == ["keep\tctrl+opt+7\tshow+copy\t"]
+        assert heard_back() == ["keep\tctrl+opt+7\tshow+copy\t1\t"]
     }
 }
 
@@ -292,7 +292,7 @@ test "a shortcut that cannot be stored holds for the session" {
         hear_out(mut d, "held\t1\t1")?
         assert d.panel.settings.shortcut == NEXT
         assert d.panel.refused == .Some(.NotStored)
-        assert heard_back().contains("keep\tctrl+opt+7\tshow+copy\t")
+        assert heard_back().contains("keep\tctrl+opt+7\tshow+copy\t1\t")
     }
 }
 
@@ -334,7 +334,7 @@ test "the folder of the settings reaches the open editors and the new ones" {
         assert d.panel.settings.folder == ""
         assert d.editors[0].state.folder == "/shots" && d.editors[1].state.folder == "/shots"
         assert load("/config").folder == ""
-        assert heard_back() == ["keep\tshift+cmd+2\tshow+copy\t/pictures", "keep\tshift+cmd+2\tshow+copy\t"]
+        assert heard_back() == ["keep\tshift+cmd+2\tshow+copy\t1\t/pictures", "keep\tshift+cmd+2\tshow+copy\t1\t"]
     }
 }
 
@@ -774,7 +774,7 @@ test "a capture that is already saved is not saved again until it changes" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
         prepare()?
         // The folder is set with its final slash.
-        arrive("keep\tshift+cmd+2\tshow+copy\t/shots/")?
+        arrive("keep\tshift+cmd+2\tshow+copy\t1\t/shots/")?
         std.sys.Fs.write("/shots/done.png", [1u8])?
         let d = new_desk()
         let runner = headless()
@@ -862,7 +862,7 @@ test "a Use without its answer keeps the program alive until it is stored" {
         step(mut d, .Link)
         assert ends(mut d, mut runner)
         assert load("/config").shortcut == NEXT
-        assert heard_back().contains("keep\tctrl+opt+7\tshow+copy\t")
+        assert heard_back().contains("keep\tctrl+opt+7\tshow+copy\t1\t")
     }
 }
 
@@ -1271,7 +1271,7 @@ test "the settings and the folder are the ones that the resident program says, n
         defer runner.close()
         spin(mut d, mut runner, 1)
         open_capture(mut d, mut runner)?
-        arrive("keep\tctrl+opt+7\tcopy+save\t/said")?
+        arrive("keep\tctrl+opt+7\tcopy+save\t1\t/said")?
         step(mut d, .Link)
         spin(mut d, mut runner, 1)
         assert d.panel.settings == Settings { shortcut: NEXT, folder: "/said", after: After { show: false, save: true } }
@@ -1496,5 +1496,89 @@ test "Cmd+, in an editor opened for a file shows the permission row when it is m
         step(mut d, .OpenSettings)
         spin(mut d, mut runner, 2)
         assert d.settings_open && !d.panel.allowed
+    }
+}
+
+test "a copy closes its editor and makes the icon bite, and leaves the others" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)
+        open_capture(mut d, mut runner)?
+        arrive("open\t/tmp/bitemark-2.png\t")?
+        std.sys.Fs.write("/tmp/bitemark-2.png", std.sys.Fs.read("/png")?)?
+        step(mut d, .Link)
+        spin(mut d, mut runner, 3)
+        assert ids(d) == [1, 2]
+        let _ = heard_back()
+        step(mut d, .Editor { id: 1, msg: .Copy })
+        spin(mut d, mut runner, 2)
+        assert ids(d) == [2] && !runner.is_open(Win.Editor(1)) && runner.is_open(Win.Editor(2))
+        assert heard_back() == ["bite"]
+        // The last one ends the program.
+        step(mut d, .Editor { id: 2, msg: .Copy })
+        assert ends(mut d, mut runner)
+        assert heard_back() == ["bite"]
+    }
+}
+
+test "with closing off a copy leaves its editor open, and only its button bites" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)
+        open_capture(mut d, mut runner)?
+        let _ = heard_back()
+        d.panel.settings.close = false
+        step(mut d, .Editor { id: 1, msg: .Copy })
+        spin(mut d, mut runner, 2)
+        assert ids(d) == [1] && d.editors[0].state.status == .Copied
+        assert heard_back().is_empty()
+        // Turned on later, it is for the next copy.
+        d.panel.settings.close = true
+        spin(mut d, mut runner, 2)
+        assert ids(d) == [1]
+    }
+}
+
+test "a save does not close its editor, and a copy does not hide that a save failed" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)
+        open_capture(mut d, mut runner)?
+        step(mut d, .Editor { id: 1, msg: .Save })
+        spin(mut d, mut runner, 2)
+        assert ids(d) == [1] && d.editors[0].state.saved
+        d.editors[0].state.folder = "/missing"
+        d.editors[0].state.saved = false
+        step(mut d, .Editor { id: 1, msg: .Save })
+        step(mut d, .Editor { id: 1, msg: .Copy })
+        spin(mut d, mut runner, 2)
+        assert ids(d) == [1] && d.editors[0].state.status == .SaveFailed
+    }
+}
+
+test "a copy that fails leaves its editor open, and says nothing to the icon" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)
+        open_capture(mut d, mut runner)?
+        let _ = heard_back()
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "pasteboard busy" }))
+        step(mut d, .Editor { id: 1, msg: .Copy })
+        spin(mut d, mut runner, 2)
+        assert ids(d) == [1] && runner.is_open(Win.Editor(1))
+        assert d.editors[0].state.status == .CopyFailed
+        assert heard_back().is_empty()
     }
 }

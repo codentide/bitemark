@@ -54,19 +54,23 @@ priv fn is_there(path: str) -> bool needs { std.sys.Fs } {
     std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
 }
 
-/// Does the pending requests in the order they were asked, and records how each one went.
-pub fn perform(mut s: State, source: image.Image, font: [u8]) needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+/// Does the pending requests in the order they were asked, and records how each one went. True when
+/// the image was copied.
+pub fn perform(mut s: State, source: image.Image, font: [u8]) -> bool needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    let copied = false
     let failed = false
     for request in std.mem.take(mut s.requests) {
         let status: Status = match request {
             .Copy => copy(s, source, font),
             .Save => save(mut s, source, font),
         }
+        if status == .Copied { copied = true }
         if status == .SaveFailed { failed = true }
         notify(mut s, status)
     }
     // How a later request went does not take the place of a failed save.
     if failed { remind(mut s) }
+    copied
 }
 
 /// Points per image pixel: the size the capture had on a screen with `density` pixels

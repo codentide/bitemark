@@ -297,11 +297,11 @@ test "recording lets the shortcut go, and a Use, a Listen and a Keep follow each
         hears(mut r, ["got", "record"])
         assert logged() == ["release"]
         assert r.holding.is_none()
-        hears(mut r, ["use\tctrl+opt+7", "listen", "keep\tctrl+opt+7\tcopy\t/mine"])
+        hears(mut r, ["use\tctrl+opt+7", "listen", "keep\tctrl+opt+7\tcopy\t1\t/mine"])
         assert logged() == ["hold 26", "say held\t1\t1", "hold 26", "say held\t1\t1", "menu ⌃⌥7"]
         assert r.settings.folder == "/mine" && r.settings.after == After { show: false }
         // Settings with another shortcut hold it.
-        hears(mut r, ["keep\tshift+cmd+2\tcopy\t"])
+        hears(mut r, ["keep\tshift+cmd+2\tcopy\t1\t"])
         assert logged() == ["menu ⇧⌘2", "hold 19"]
     }
 }
@@ -501,13 +501,13 @@ test "a new editor is told, after Held, the settings that hold" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
         let r = running()
         pick(mut r, .Clipboard)
-        assert text_of("/log") == "start\nsay held\t1\t1\nsay keep\tshift+cmd+2\tshow+copy\t\nsay paste\n"
+        assert text_of("/log") == "start\nsay held\t1\t1\nsay keep\tshift+cmd+2\tshow+copy\t1\t\nsay paste\n"
         // The editor could not store them, and passes them on all the same.
-        hears(mut r, ["got", "keep\tctrl+opt+7\tcopy+save\t/mine"])
+        hears(mut r, ["got", "keep\tctrl+opt+7\tcopy+save\t1\t/mine"])
         editor_ends(mut r)?
         let _ = logged()
         pick(mut r, .Clipboard)
-        assert text_of("/log").contains("say keep\tctrl+opt+7\tcopy+save\t/mine\n")
+        assert text_of("/log").contains("say keep\tctrl+opt+7\tcopy+save\t1\t/mine\n")
     }
 }
 
@@ -569,7 +569,7 @@ test "a Keep does not take the shortcut back while another one is being recorded
         pick(mut r, .Settings)
         hears(mut r, ["got", "record", "use\tctrl+opt+7", "record"])
         let _ = logged()
-        hears(mut r, ["keep\tctrl+opt+7\tcopy\t"])
+        hears(mut r, ["keep\tctrl+opt+7\tcopy\t1\t"])
         assert logged() == ["menu ⌃⌥7"]
         assert r.holding.is_none()
         hears(mut r, ["listen"])
@@ -683,5 +683,18 @@ test "the resident removes nothing but captures of what it named to an editor" {
         pick(mut r, .Quit)
         assert r.done && std.sys.Fs.exists("/docs/report.pdf")?
         assert stored()? == 0 && logged().is_empty()
+    }
+}
+
+test "an editor that copied its image makes the icon bite" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running()
+        hotkey(mut r)
+        let _ = logged()
+        // It goes right after saying it.
+        editor_ends(mut r, ["got", "bite"])?
+        assert logged() == ["bite"]
+        assert !r.editing && !r.done
     }
 }

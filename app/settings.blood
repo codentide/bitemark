@@ -5,8 +5,8 @@ namespace bitemark.app
 
 @derive(Copy, Eq) pub enum Step { Show, Copy, Save }
 
-/// An empty `folder` is the one of the system.
-@derive(Eq) pub struct Settings { pub shortcut: Shortcut = FIRST, pub folder: str = "", pub after: After = After {} }
+/// An empty `folder` is the one of the system. `close` ends an editor once its image is copied from it.
+@derive(Eq) pub struct Settings { pub shortcut: Shortcut = FIRST, pub folder: str = "", pub after: After = After {}, pub close: bool = true }
 
 /// The steps in their order, with their names in the settings file and in the messages.
 const STEPS: [(Step, str); 3] = [(.Show, "show"), (.Copy, "copy"), (.Save, "save")]
@@ -21,6 +21,8 @@ pub fn read_settings(content: str) -> Settings {
             out.shortcut = read_shortcut(line["shortcut=".len()..line.len()]) ?? FIRST
         } else if line.starts_with("after=") {
             out.after = read_after(line["after=".len()..line.len()]) ?? (After {})
+        } else if line == "close=0" {
+            out.close = false
         } else if line.starts_with("folder=/") {
             out.folder = line["folder=".len()..line.len()].clone()
         }
@@ -120,6 +122,7 @@ priv fn written_shortcut(s: Shortcut) -> str {
 
 pub fn written_settings(s: Settings) -> str {
     let out = "shortcut=${written_shortcut(s.shortcut)}\nafter=${written_after(s.after)}\n"
+    if !s.close { out.push("close=0\n") }
     if !s.folder.is_empty() { out.push("folder=${s.folder}\n") }
     out
 }
@@ -155,7 +158,7 @@ pub struct Panel {
 @derive(Copy, Eq) pub enum Refusal { NeedsModifier, NotAKey, Taken, NotRegistered, NotStored }
 
 /// `Stop` says that the keys of a new shortcut can no longer arrive.
-@derive(Copy, Eq) pub enum PanelMsg { Record, Key { key: ui.KeyIn, mods: ui.Mods }, Stop, PickFolder, SystemFolder, OpenPrivacy, Toggle(Step) }
+@derive(Copy, Eq) pub enum PanelMsg { Record, Key { key: ui.KeyIn, mods: ui.Mods }, Stop, PickFolder, SystemFolder, OpenPrivacy, Toggle(Step), ToggleClose }
 
 /// What the app has to do after a message.
 @derive(Copy, Eq) pub enum Wish { None, Listen, Use(Shortcut), PickFolder, SystemFolder, OpenPrivacy, Keep }
@@ -185,6 +188,12 @@ pub fn on_panel(mut p: Panel, msg: PanelMsg) -> Wish {
         .Toggle(step) => {
             let _ = stop(mut p)
             toggle(mut p, step)
+        }
+        .ToggleClose => {
+            let _ = stop(mut p)
+            p.last_one = false
+            p.settings.close = !p.settings.close
+            .Keep
         }
     }
 }
@@ -255,6 +264,7 @@ priv enum Value {
     Keys(Vec<str>),
     Recording(str),
     Ticks(After),
+    Closing(bool),
     Words { content: str, ink: bitemark.core.Rgb },
 }
 
@@ -274,7 +284,7 @@ priv struct Row {
 }
 
 priv fn rows(p: Panel) -> Vec<Row> {
-    let out: Vec<Row> = [shortcut_row(p), after_row(p), folder_row(p)]
+    let out: Vec<Row> = [shortcut_row(p), after_row(p), close_row(p), folder_row(p)]
     if !p.allowed { out.push(screen_row(p)) }
     out
 }
@@ -320,6 +330,12 @@ priv fn after_row(p: Panel) -> Row {
     let (below, ink) = if p.last_one { (text.keep_one.clone(), ACTION) } else { (after_text(text, p.settings.after), IDLE) }
     // Half of the texts need two lines, and the window keeps its size.
     Row { key: "after", name: move name, value: .Ticks(p.settings.after), below: move below, room: 2, below_ink: ink }
+}
+
+priv fn close_row(p: Panel) -> Row {
+    let text = strings(p.lang)
+    let below = if p.settings.close { text.closes.clone() } else { text.stays_open.clone() }
+    Row { key: "close", name: text.after_copying.clone(), value: .Closing(p.settings.close), below: move below }
 }
 
 priv fn folder_row(p: Panel) -> Row {
@@ -501,10 +517,13 @@ priv fn value(mut v: ui.View<PanelMsg>, content: Value, faces: Faces, lang: Lang
         .Ticks(after) => {
             let text = strings(lang)
             v.row("value", ui.Box { gap: TICKS_GAP, ..box }) { mut v =>
-                tick_box(mut v, "show", text.show.clone(), after.show, faces, .Show)
-                tick_box(mut v, "copy", text.copy.clone(), after.copy, faces, .Copy)
-                tick_box(mut v, "save", text.save.clone(), after.save, faces, .Save)
+                tick_box(mut v, "show", text.show.clone(), after.show, faces, .Toggle(.Show))
+                tick_box(mut v, "copy", text.copy.clone(), after.copy, faces, .Toggle(.Copy))
+                tick_box(mut v, "save", text.save.clone(), after.save, faces, .Toggle(.Save))
             }
+        }
+        .Closing(on) => {
+            v.row("value", box) { mut v => tick_box(mut v, "close", strings(lang).close_it.clone(), on, faces, .ToggleClose) }
         }
     }
 }
@@ -512,13 +531,13 @@ priv fn value(mut v: ui.View<PanelMsg>, content: Value, faces: Faces, lang: Lang
 priv fn tick_w(word: str) -> f32 { TICK_BOX + TICK_GAP + text_w(word, NAME_PT) }
 
 /// A box with its check and its word, all of it one button.
-priv fn tick_box(mut v: ui.View<PanelMsg>, key: str, word: str, on: bool, faces: Faces, step: Step) {
+priv fn tick_box(mut v: ui.View<PanelMsg>, key: str, word: str, on: bool, faces: Faces, msg: PanelMsg) {
     let none = Option.Some(ui.Color.clear())
     let clear = v.style(ui.Style { bg: none, hover_bg: none, pressed_bg: none })
     let width = tick_w(word)
     // A stack ignores vertical alignment: what is inside is placed by its padding.
     v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: BUTTON_H } }) { mut v =>
-        v.button_box("hit", "", .Fixed { pt: width }, .Fixed { pt: BUTTON_H }, clear, PanelMsg.Toggle(step))
+        v.button_box("hit", "", .Fixed { pt: width }, .Fixed { pt: BUTTON_H }, clear, msg)
         let hit = v.last_id()
         v.describe_label(word)
         v.describe_switch(on)

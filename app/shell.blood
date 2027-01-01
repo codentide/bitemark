@@ -10,7 +10,8 @@ const CASCADE_STEPS: u64 = 8
 /// `Anchor` is never visible: it stands in while no other window is open.
 @derive(Copy, Eq) pub enum Win { Anchor, Editor(u64), Settings }
 
-pub struct Editor { pub id: u64, pub source: image.Image, pub state: State, pub ready: bool = false }
+/// `copied` says that its image was just copied.
+pub struct Editor { pub id: u64, pub source: image.Image, pub state: State, pub ready: bool = false, pub copied: bool = false }
 
 @derive(Eq) pub enum AppMsg {
     Editor { id: u64, msg: Msg },
@@ -656,7 +657,7 @@ priv fn read_link(mut d: Desk, late: bool) needs { std.sys.Fs, System } {
 }
 
 priv fn finish_requests(mut e: Editor, fonts: bitemark.platform.Fonts) needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
-    perform(mut e.state, e.source, fonts.bold.bytes.view_of())
+    e.copied = perform(mut e.state, e.source, fonts.bold.bytes.view_of())
 }
 
 /// Does what is pending in every editor, and ends the program unless the failure of a save has
@@ -801,6 +802,20 @@ priv fn tend_all(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bit
         System.bring_forward()
         d.settings_ready = true
         d.redraw = true
+    }
+}
+
+/// Closes the editors whose image was just copied, when the settings say so. The button goes with its
+/// window, so the icon of the menu bar bites instead.
+priv fn close_copied(mut d: Desk) needs { System } {
+    for i in 0..d.editors.len() {
+        if !d.editors[i].copied { continue }
+        d.editors[i].copied = false
+        if !d.panel.settings.close { continue }
+        d.closing.push(d.editors[i].id)
+        report_back(mut d, .Bite)
+        // The next turn is the one that takes the window away.
+        d.wake = true
     }
 }
 
@@ -954,6 +969,7 @@ priv fn one_turn(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bit
     }
     drop_unopened(mut d) { win => runner.has_open_error(win) }
     tend_all(mut d, mut runner, fonts)
+    close_copied(mut d)
     finish_closing(mut d)
     tell_failures(mut d)
     if finished(d) { return false }
