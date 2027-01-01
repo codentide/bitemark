@@ -35,6 +35,7 @@ bitemark/
 | M1b. Ajustar | Mover, arrastrar y agrandar lo ya puesto |
 | M2. Acabado | Recorte, pixelado y fondo con degradado, esquinas redondeadas y sombra |
 | M3. MVP | Atajo global y `.app`: se usa sin terminal |
+| M4. Liviana | En espera usa unos 11 MB, y una captura se puede pegar sin esperar al editor |
 
 Cada hito exige `blood check`, `blood lint` y `blood test` en verde.
 
@@ -195,7 +196,7 @@ Decidido por Marco:
 Decidido al construir:
 
 - Si un guardado falla, la ventana no se cierra ni la app termina hasta que el aviso se haya visto.
-- Una ventana oculta es la dueña del atajo, y dice la densidad de la pantalla antes de abrir un editor.
+- Una ventana oculta es la dueña del atajo, y dice la densidad de la pantalla antes de abrir un editor. (M4 le sacó el atajo.)
 - Los errores salen en una alerta. Desde la terminal siguen en `stderr`.
 
 Cómo se arma: `scripts/certificate.sh` una sola vez, y `scripts/app.sh` cada vez. Queda en `build/Bitemark.app`.
@@ -216,11 +217,46 @@ Límites conocidos:
 
 - Con dos pantallas, el editor se abre en la principal, y Pantalla completa quizá captura solo esa.
 - En un teclado que no es QWERTY, el atajo grabado puede caer en otra tecla.
-- Con una ventana abierta, la app se despierta unas 60 veces por segundo: lo hace `ui` cuando hay más de una ventana.
+- Con dos ventanas abiertas o más, el editor se despierta unas 60 veces por segundo: lo hace `ui`.
 - Registrar el atajo puede salir bien aunque otra app ya lo use.
 
-Ideas de las preferencias de Shottr, sin aprobar: qué hacer después de capturar (mostrar, copiar, guardar), inicio de sesión
-en Ajustes y guardar a 1x. Con M2, el fondo de las capturas de ventana.
+Ideas de las preferencias de Shottr, sin aprobar: inicio de sesión en Ajustes y guardar a 1x. Con M2, el fondo de las capturas
+de ventana.
+
+## M4. Liviana
+
+Queda: Bitemark en dos procesos, con la captura copiada apenas se suelta el mouse, y un benchmark contra Shottr. Se hizo antes que
+M1b y M2.
+
+Decidido por Marco:
+
+- Ajustes dice qué hacer al capturar: Mostrar, Copiar y Guardar. De fábrica, Mostrar y Copiar.
+- El ícono de la barra de menú muerde cada vez que algo se copió o se guardó.
+- No hay texto de color suelto. La fila del permiso sale solo si falta, y "guardado" y "sin guardar" van en gris y blanco.
+
+Cómo funciona:
+
+- **El proceso fijo** tiene el menú y el atajo. Captura, copia el PNG original y guarda. Nunca abre `ui`: por eso usa 11 MB.
+- **El editor** es el mismo programa con `--editor`. Tiene todas las ventanas, arranca al apretar el atajo y termina con la última.
+- Se hablan por un socket, con una línea por mensaje (`app/wire.blood`). El editor confirma cada pedido: si se va sin confirmar,
+  otro lo recibe.
+- Una captura no se pierde: si no se pudo copiar ni guardar y ningún editor la muestra, queda en la carpeta y la app avisa.
+- Los ajustes que valen son los del proceso fijo. El editor los guarda en el archivo y se los dice.
+
+Se verifica:
+
+1. Los checks siguen en verde.
+2. Después de tres capturas y de cerrar las ventanas queda un solo proceso, de 13 MB o menos y con 0 de procesador en 10 s.
+3. Salir, desde el menú o desde afuera, termina los dos. No queda ninguna captura en la carpeta temporal.
+4. `scripts/bench.sh` compara tamaño, memoria, procesador y tiempos.
+
+Lo prueba Marco: el permiso con los dos procesos, el atajo real, la mordida, apagar la Mac con la app abierta, y los tiempos.
+
+Límites conocidos:
+
+- Guardar falla si la carpeta se alcanza por un enlace simbólico, como puede pasar con Dropbox: es de `std.sys.Fs` en Blood 0.0.28.
+- Si se cambian los Ajustes desde `./bitemark foto.png` con la app abierta, la app no se entera y puede pisarlos.
+- Si el proceso fijo se cae con un editor abierto, quizá el ícono no vuelva hasta cerrar ese editor. No se vio pasar.
 
 ## Después del MVP
 
@@ -238,11 +274,18 @@ Mismas pruebas, en la misma Mac, varias corridas, reportando la mediana:
 |---|---|---|
 | Del atajo a poder seleccionar | sin medir | sin medir |
 | De la selección al clipboard | sin medir | sin medir |
-| Memoria en espera | 20 MB | 103 MB |
+| Memoria en espera | 11 MB | 101 MB |
+| Procesador en espera, en 10 s | 0 ms | 0,2 ms |
 | Tamaño de la app | 3,9 MB | 6,6 MB |
 
-Memoria: `footprint`, una sola corrida, 2026-12-31. Bitemark llevaba 6 segundos abierta y Shottr estaba en uso de antes, así que
-no es una comparación pareja. Tamaño: `du -sk`. Los dos tiempos se miden cuando Marco haya probado el atajo.
+Memoria: `footprint`, 2027-01-01. Bitemark, medida en una copia de prueba después de tres capturas de pantalla completa y de cerrar
+las ventanas. Shottr llevaba casi dos días abierta, así que no es una comparación pareja. Tamaño: `du -sk`.
+
+Para repetirlo, con las dos apps abiertas: `scripts/bench.sh --idle`, o con los tiempos `scripts/bench.sh --shottr-key <atajo>`, que usa
+el mouse y el teclado y reemplaza el clipboard.
+
+Dónde estaba la memoria: un ícono vacío en la barra de menú usa 10 MB. M3 usaba 19 al abrir y 32 después de capturar, casi todo por la
+ventana oculta de `ui`.
 
 Referencia de la prueba de viabilidad (no comparable todavía): abrir una imagen de 3456x1944 tarda 159 a 232 ms, guardar el PNG 175 a 195 ms, memoria 113 MB con la imagen cargada, binario 2,7 MB.
 
@@ -257,6 +300,4 @@ Referencia de la prueba de viabilidad (no comparable todavía): abrir una imagen
 
 ## Pendiente de decidir
 
-- Licencia.
-- Idioma del README.
-- Cuándo publicar el repo en GitHub.
+- Cuándo hacer público el repo. Ya decidido: licencia MIT, README en inglés y, por ahora, repo privado en GitHub.

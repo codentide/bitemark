@@ -126,6 +126,26 @@ are added when the milestone is verified.
 - `ui.desktop.open_url` takes only `https`, `http` and `mailto`. Use `/usr/bin/open` for the rest.
 - `defaults read` prints anything but ASCII as escapes. `plutil -extract <key> raw` prints UTF-8.
 
+**A process without `ui`, and two that talk**
+
+- Opening a `ui` window, also a hidden one, costs about 9 MB, and 13 more stay after the first captures are shown and closed. A menu bar item alone costs 10.
+  What has to wait all day should not open `ui`.
+- A process that never opens `ui` can run AppKit by hand: `nextEventMatchingMask` until a queue of its own has something. It needs its
+  own handler of `kAEQuitApplication`: answering cancel in `applicationShouldTerminate` interrupts a logout.
+- One `nextEvent` with a past date takes in one event and may answer nil with more pending. To drain, ask until
+  `GetNumEventsInQueue(GetMainEventQueue())` is 0 twice.
+- `CFFileDescriptor` is one shot: enable it again in each wait. A closed end is always ready: stop watching it, or the loop spins.
+  The same for a descriptor given to `shell.fd`.
+- `posix_spawn` with `POSIX_SPAWN_CLOEXEC_DEFAULT` must still pass 1 and 2 on, or `/dev/null`: a file opened later would take the number
+  and get the log lines.
+- A PNG read into memory and copied leaves twice its size in the process. `NSData` mapped from the file leaves nothing.
+- A `priv service` over an `extern service`, with one layer for the program and a fake one, tests a whole run loop without a system.
+- `ui` gives a quit before what came by a descriptor in the same turn: do the quit last.
+- `std.sys.Fs.copy_file_with` publishes the file whole. With `.FailIfExists` it fails on exFAT. It and `write_atomic` fail if a parent
+  folder is a symbolic link (0.0.28).
+- `Vec.consume(n)` drops the first bytes of a `Vec<u8>`.
+- `assert f(x) == .Some(m)` moves `m`.
+
 **Objective-C and services**
 
 - `c_sources` in `package.blood` compiles a `.m`. Symbols that nothing calls are dropped, so a build that passes does not prove
@@ -147,4 +167,5 @@ are added when the milestone is verified.
 
 **Not proven on a real system yet**
 
-- `ui.Window.register_hotkey` registers a global hotkey and answers true in the app. Nobody has pressed it yet.
+- `ui.Window.register_hotkey` answered true in M3. Since M4 the hotkey is registered with Carbon, without a window. It is not
+  confirmed that a real press of either arrives.
