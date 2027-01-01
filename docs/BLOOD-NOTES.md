@@ -165,6 +165,25 @@ are added when the milestone is verified.
 - A fake `std.sys.Process` receives every command: look at which one it is before answering.
 - `ui.desktop.MemoryDesktopCtrl.push_open_reply` answers the file dialogs of a test.
 
+**Pointer and keys, found in 0.2.0**
+
+- A private field in a public struct forbids its literal from other namespaces, also when it has a default. Put the private
+  fields in a struct of their own, and that one in a public field.
+- `View.on_input` and `View.on_drag` work on the same node: a `Down` answered with `.Pass` goes on to the drag, and one answered with
+  `.Send` starts none. `InputKind.Down { clicks }` counts double clicks: 400 ms and 4 points.
+- The closure of `on_input` takes its event by `move`: `{ move ev => ... }`.
+- `ui` drops a drag without `Cancel` when Space or Enter activates a focused button. `v.key` on those keys takes them first.
+- `ui` delivers F1 to F12 and drops the press of F13 to F20 (PrtSc is F13) in its native code. Ask `CGEventSourceKeyState` for them.
+- `ui.PointerCursor` has no move cursor and no diagonal ones.
+- A `ui.canvas.Ctx` holds 128 triangles and drops the rest in silence: split the drawing, and assert `Ctx.dropped() == 0`.
+- What is drawn is the state before `tend` runs: an image that a change needs is uploaded after the first draw of that change.
+- The source of `ui` is readable in `~/.cache/blood/v1/pkgs/`: `blood show <symbol> --callers` gives the folder.
+- On a headless `Scene` no time passes, so two presses on one point are a double click. Send `.Tick { now_ns }` between them.
+- A timer of `shell.every` follows the real clock also in a test with a `Fixed` one. `std.time.millis` takes an `i64`.
+- `Scene.input_with` refuses a callback that changes a local. Pass a test struct as the app, and change its field.
+- Only the body of `main` or of a `test` can `provide { std.sys.Host }`: a helper declares `needs`.
+- `blood test` prints its failures to stderr.
+
 **Not proven on a real system yet**
 
 - `ui.Window.register_hotkey` answered true in M3. Since M4 the hotkey is registered with Carbon, without a window. It is not
