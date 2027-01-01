@@ -141,8 +141,8 @@ are added when the milestone is verified.
 - A PNG read into memory and copied leaves twice its size in the process. `NSData` mapped from the file leaves nothing.
 - A `priv service` over an `extern service`, with one layer for the program and a fake one, tests a whole run loop without a system.
 - `ui` gives a quit before what came by a descriptor in the same turn: do the quit last.
-- `std.sys.Fs.copy_file_with` publishes the file whole. With `.FailIfExists` it fails on exFAT. It and `write_atomic` fail if a parent
-  folder is a symbolic link (0.0.28).
+- `std.sys.Fs.copy_file_with` publishes the file whole. With `.FailIfExists` it fails on exFAT. It and `write_atomic` work
+  when a parent folder is a symbolic link, unless the link leads nowhere: then they say `NotFound`.
 - `Vec.consume(n)` drops the first bytes of a `Vec<u8>`.
 - `assert f(x) == .Some(m)` moves `m`.
 

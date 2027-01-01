@@ -580,9 +580,13 @@ int main(int argc, char **argv) {
             }
         }
 
+        // The one that is open: the installed one, or the one just built.
+        NSString *bitemark = @"/Applications/Bitemark.app";
+        NSString *built = [root stringByAppendingPathComponent:@"build/Bitemark.app"];
+        if (processesOf(built).count || ![NSFileManager.defaultManager fileExistsAtPath:bitemark]) bitemark = built;
+
         App apps[APPS] = {
-            {.name = @"Bitemark", .bundle = [root stringByAppendingPathComponent:@"build/Bitemark.app"],
-             .keyName = bitemarkKey},
+            {.name = @"Bitemark", .bundle = bitemark, .keyName = bitemarkKey},
             {.name = @"Shottr", .bundle = @"/Applications/Shottr.app", .keyName = shottrKey},
         };
         for (int i = 0; i < APPS; i++) {

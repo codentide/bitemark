@@ -256,9 +256,9 @@ Lo prueba Marco: el permiso con los dos procesos, el atajo real, la mordida, apa
 
 Límites conocidos:
 
-- Con uso real la memoria en espera queda en 17 MB, más que los 13 del criterio 2, que solo se cumplió en la copia de prueba. No sube
-  con más capturas. Casi todo son 33 bloques iguales de 352 KB, sin causa confirmada.
-- Guardar falla si la carpeta se alcanza por un enlace simbólico, como puede pasar con Dropbox: es de `std.sys.Fs` en Blood 0.0.28.
+- Con uso real la memoria en espera queda en 17 MB, más que los 13 del criterio 2, que se midió sin abrir el menú. Abrir el menú suma
+  unos 4 MB la primera vez, los usa macOS para dibujarlo y no los devuelve. No sube más: medido con 8 aperturas seguidas. El resto de la
+  diferencia no está explicado.
 - Si se cambian los Ajustes desde `./bitemark foto.png` con la app abierta, la app no se entera y puede pisarlos.
 - Si el proceso fijo se cae con un editor abierto, quizá el ícono no vuelva hasta cerrar ese editor. No se vio pasar.
 
