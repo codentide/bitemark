@@ -27,6 +27,10 @@ namespace bitemark.app
 
 @derive(Copy, Eq) pub enum Status { None, Copied, Saved, CopyFailed, SaveFailed, MissingGlyph, Unsaved }
 
+/// What put up the notice that marks would be lost: Escape or closing the editor, the quit of this
+/// program, or the one that the resident program asks for.
+@derive(Copy, Eq) pub enum Warner { Close, Quit, Leave }
+
 /// The text being written: `at`, `w`, `h`, `px` and `cut` as in `Annotation.Text`. `index` is the
 /// place in the document of the text being corrected, and none for a new one.
 pub struct Typing {
@@ -78,6 +82,8 @@ pub struct State {
     pub requests: Vec<Request> = [],
     /// A save failed, and its notice has not been up for long enough to be read.
     priv unseen: bool = false,
+    /// Who put up the last `Unsaved` notice.
+    priv warner: Warner = .Close,
     pub status: Status = .None,
     /// Ticks since `status` was set, which move its animation and end it.
     pub age: u64 = 0,
@@ -1117,10 +1123,20 @@ priv fn changed(mut s: State) {
     s.status = .None
 }
 
-/// Whether closing now would lose marks without a warning: they are in no file, were not copied,
-/// and the notice that says so is not up.
-priv fn at_risk(s: State) -> bool {
-    !s.doc.annotations.is_empty() && !s.saved && !s.taken && s.status != .Unsaved
+/// Whether `by` would lose marks without a warning: they are in no file and were not copied, or one
+/// is still being drawn, and there is no notice up that `by` can take as answered. Closing takes any
+/// notice, and a quit only one of its own.
+priv fn at_risk(s: State, by: Warner) -> bool {
+    let drawing = s.draft.is_some() && s.held.is_none()
+    let loose = drawing || (!s.doc.annotations.is_empty() && !s.saved && !s.taken)
+    let told = s.status == .Unsaved && (by == .Close || s.warner == by)
+    loose && !told
+}
+
+/// Puts up the notice that marks would be lost.
+priv fn warn(mut s: State, by: Warner) {
+    s.warner = by
+    notify(mut s, .Unsaved)
 }
 
 /// One step back for each press: the text being written, the selected mark, and then the editor,
@@ -1131,8 +1147,8 @@ priv fn escape(mut s: State) {
         s.typing = .None
     } else if s.picked.is_some() {
         s.picked = .None
-    } else if at_risk(s) {
-        notify(mut s, .Unsaved)
+    } else if at_risk(s, .Close) {
+        warn(mut s, .Close)
     } else {
         s.leaving = true
     }

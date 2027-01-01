@@ -16,6 +16,9 @@ priv fn step(mut d: Desk, move msg: AppMsg) {
     on_app(mut d, move msg, mut cmds)
 }
 
+/// The turn that sees that no key is held, where a test has none between two presses.
+priv fn released(mut d: Desk) { d.key_held = false }
+
 priv fn ids(d: Desk) -> Vec<u64> {
     let out: Vec<u64> = []
     for i in 0..d.editors.len() {
@@ -81,6 +84,7 @@ test "three editors open, and closing the middle one leaves the others" {
         assert d.wake
         step(mut d, .Closed(.Editor(2)))
         assert ids(d) == [1, 3]
+        released(mut d)
         step(mut d, .Closed(.Editor(2)))
         step(mut d, .Editor { id: 2, msg: .Pick(.Frame) })
         assert ids(d) == [1, 3]
@@ -89,9 +93,12 @@ test "three editors open, and closing the middle one leaves the others" {
         assert d.editors[0].state.tool == .Arrow && d.editors[1].state.tool == .Frame
         add(mut d)
         assert ids(d) == [1, 3, 4]
+        released(mut d)
         step(mut d, .Closed(.Editor(1)))
+        released(mut d)
         step(mut d, .Closed(.Editor(3)))
         assert wants_dock(d)
+        released(mut d)
         step(mut d, .Closed(.Editor(4)))
         assert !wants_dock(d)
     }
@@ -834,6 +841,7 @@ test "once the resident program is gone what is open stays and it is not read ag
         assert d.panel.recording && d.panel.refused == .Some(.NotRegistered)
         assert d.panel.settings.shortcut == FIRST
         step(mut d, .Closed(.Settings))
+        released(mut d)
         step(mut d, .Closed(.Editor(1)))
         assert ends(mut d, mut runner)
     }
@@ -963,6 +971,8 @@ test "a failed save keeps its editor from closing until its notice is read" {
         // A drag takes the notice away before it was read: closing brings it back.
         step(mut d, .Editor { id: 1, msg: .Drag { kind: .Move, from: bitemark.core.Point { x: 0, y: 0 }, to: bitemark.core.Point { x: 80, y: 80 } } })
         assert d.editors[0].state.status == .None
+        // It is let go: a mark still being drawn would be warned about.
+        step(mut d, .Editor { id: 1, msg: .Drag { kind: .Cancel, from: bitemark.core.Point {}, to: bitemark.core.Point {} } })
         step(mut d, .Closed(.Editor(1)))
         assert ids(d) == [1]
         assert d.editors[0].state.status == .SaveFailed && d.editors[0].state.age == 0
@@ -1059,8 +1069,8 @@ test "quitting does the pending requests first, and a save that fails then stops
         step(mut d, .Link)
         spin(mut d, mut runner, 1)
         assert std.sys.Fs.list("/shots")?.len() == 1
-        // The resident program asked: it is not told to quit.
-        assert heard_back().is_empty()
+        // The resident program asked. It is told to go too, in case a `Stay` made it forget.
+        assert heard_back() == ["quit"]
         assert ends(mut d, mut runner)
     }
 }
@@ -1929,9 +1939,12 @@ test "closing asks once for marks at risk, and not for saved ones, copied ones o
         d.editors[0].state.saved = true
         d.editors[1].state.taken = true
         step(mut d, .Closed(.Editor(1)))
+        released(mut d)
         step(mut d, .Closed(.Editor(2)))
+        released(mut d)
         step(mut d, .Closed(.Editor(4)))
-        assert ids(d) == [3] && !d.key_held
+        released(mut d)
+        assert ids(d) == [3]
         step(mut d, .Closed(.Editor(3)))
         assert ids(d) == [3] && d.editors[0].state.status == .Unsaved && d.redraw
     }
@@ -2018,6 +2031,7 @@ test "two closes before a pending request is done warn once" {
         ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "pasteboard busy" }))
         step(mut d, .Editor { id: 1, msg: .Copy })
         step(mut d, .Closed(.Editor(1)))
+        released(mut d)
         click_on(mut d, mut runner, .Closed(.Editor(1)))
         assert ids(d) == [1, 2] && statuses(d) == [.Unsaved, .None]
     }
@@ -2166,7 +2180,7 @@ test "a held Cmd+W does one step, when it warns and when it closes a warned edit
             step(mut d, .Tick)
             click_on(mut d, mut runner, .Closed(.Editor(1)))
         }
-        assert ids(d) == [1, 2] && d.editors[0].state.status == .Unsaved && d.editors[0].state.age == 5
+        assert ids(d) == [1, 2] && d.editors[0].state.status == .Unsaved && d.editors[0].state.age >= 5
         std.sys.Fs.remove("/key-down")?
         spin(mut d, mut runner, 1)
         // Pressed again and held: the editor behind takes its repeats.
@@ -2207,7 +2221,7 @@ test "the resident program gets a stay for a quit that warned and for one that w
         step(mut d, .Link)
         spin(mut d, mut runner, 1)
         assert ends(mut d, mut runner)
-        assert heard_back().is_empty()
+        assert heard_back() == ["quit"]
     }
 }
 
@@ -2219,10 +2233,306 @@ test "two quits in one turn are one warning" {
         defer runner.close()
         two_marked(mut d, mut runner)?
         let _ = heard_back()
-        arrive("quit")?
-        step(mut d, .Link)
+        step(mut d, .Quit)
         click_on(mut d, mut runner, .Quit)
         assert ids(d) == [1, 2] && statuses(d) == [.Unsaved, .Unsaved]
         assert heard_back() == ["stay", "stay"]
+    }
+}
+
+/// The press and the move of a drag that draws a new mark on the editor `id`.
+priv fn draw_on(mut d: Desk, id: u64) {
+    let from = bitemark.core.Point {}
+    step(mut d, .Editor { id: id, msg: .Drag { kind: .Start, from: from, to: from } })
+    step(mut d, .Editor { id: id, msg: .Drag { kind: .Move, from: from, to: bitemark.core.Point { x: 80, y: 80 } } })
+}
+
+test "a quit of the resident program does not answer the warning of a quit of the editor" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        let _ = heard_back()
+        click_on(mut d, mut runner, .Quit)
+        ticks(mut d, 5)
+        tell_editor(mut d, mut runner, "quit")?
+        spin(mut d, mut runner, 1)
+        assert statuses(d) == [.Unsaved, .Unsaved] && heard_back() == ["stay", "stay"]
+        // Nor the other way round, and a second one of the same kind does.
+        click_on(mut d, mut runner, .Quit)
+        assert statuses(d) == [.Unsaved, .Unsaved]
+        step(mut d, .Quit)
+        spin(mut d, mut runner, 1)
+        assert ends(mut d, mut runner)
+    }
+}
+
+test "the warning of Escape or of closing does not answer a quit" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        let _ = heard_back()
+        escape_in(mut d, mut runner, 1)
+        click_on(mut d, mut runner, .Closed(.Editor(2)))
+        ticks(mut d, 5)
+        click_on(mut d, mut runner, .Quit)
+        assert statuses(d) == [.Unsaved, .Unsaved] && d.editors[0].state.age < 5 && d.editors[1].state.age < 5
+        step(mut d, .Editor { id: 1, msg: .Pick(.Frame) })
+        step(mut d, .Editor { id: 2, msg: .Pick(.Frame) })
+        escape_in(mut d, mut runner, 1)
+        click_on(mut d, mut runner, .Closed(.Editor(2)))
+        tell_editor(mut d, mut runner, "quit")?
+        spin(mut d, mut runner, 1)
+        assert statuses(d) == [.Unsaved, .Unsaved] && heard_back() == ["stay", "stay"]
+    }
+}
+
+test "an accepted quit of the resident program ends it too, after a quit of the editor that stayed" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        let _ = heard_back()
+        click_on(mut d, mut runner, .Quit)
+        d.editors[0].state.saved = true
+        d.editors[1].state.saved = true
+        tell_editor(mut d, mut runner, "quit")?
+        assert heard_back() == ["stay", "quit"]
+        assert ends(mut d, mut runner)
+    }
+}
+
+test "a quit of the editor ends the resident program too, after one of its own that stayed" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        let _ = heard_back()
+        tell_editor(mut d, mut runner, "quit")?
+        spin(mut d, mut runner, 1)
+        d.editors[0].state.saved = true
+        d.editors[1].state.saved = true
+        step(mut d, .Quit)
+        spin(mut d, mut runner, 1)
+        assert heard_back() == ["stay", "quit"]
+        assert ends(mut d, mut runner)
+    }
+}
+
+test "a key that reads as held for good is let go after its notice, and only warns again" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        let _ = heard_back()
+        std.sys.Fs.write("/key-down", [1u8])?
+        click_on(mut d, mut runner, .Closed(.Editor(1)))
+        // The real timer can add some ticks to these.
+        ticks(mut d, HELD_TICKS - 10)
+        assert d.key_held && statuses(d) == [.None, .None]
+        ticks(mut d, 10)
+        assert !d.key_held
+        click_on(mut d, mut runner, .Closed(.Editor(1)))
+        assert ids(d) == [1, 2] && statuses(d) == [.Unsaved, .None]
+        // It is counted from the start again.
+        ticks(mut d, HELD_TICKS / 2)
+        assert d.key_held
+        ticks(mut d, HELD_TICKS / 2)
+        d.editors[0].state.saved = true
+        click_on(mut d, mut runner, .Closed(.Editor(1)))
+        assert ids(d) == [2]
+    }
+}
+
+test "a repeat that waited through a slow turn is not a second quit" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        let _ = heard_back()
+        std.sys.Fs.write("/key-down", [1u8])?
+        step(mut d, .Quit)
+        spin(mut d, mut runner, 1)
+        // The key goes up while the repeat waits to be read.
+        std.sys.Fs.remove("/key-down")?
+        step(mut d, .Quit)
+        spin(mut d, mut runner, 2)
+        assert ids(d) == [1, 2] && heard_back() == ["stay", "stay"]
+        step(mut d, .Quit)
+        spin(mut d, mut runner, 1)
+        assert ends(mut d, mut runner)
+    }
+}
+
+test "a held Cmd+W that closes an editor without marks does not go on to a warned one" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        let _ = heard_back()
+        d.editors[0].state.saved = true
+        click_on(mut d, mut runner, .Quit)
+        std.sys.Fs.write("/key-down", [1u8])?
+        click_on(mut d, mut runner, .Closed(.Editor(1)))
+        click_on(mut d, mut runner, .Closed(.Editor(2)))
+        assert ids(d) == [2]
+    }
+}
+
+test "a held Cmd+W that closes Settings does not go on to a warned editor" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        let _ = heard_back()
+        click_on(mut d, mut runner, .Quit)
+        assert open_settings(mut d, true)
+        spin(mut d, mut runner, 2)
+        std.sys.Fs.write("/key-down", [1u8])?
+        click_on(mut d, mut runner, .Closed(.Settings))
+        click_on(mut d, mut runner, .Closed(.Editor(2)))
+        assert !d.settings_open && ids(d) == [1, 2]
+    }
+}
+
+test "a quit that warns calls off a close that waits for a copy" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        let _ = heard_back()
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "pasteboard busy" }))
+        step(mut d, .Editor { id: 1, msg: .Copy })
+        step(mut d, .Closed(.Editor(1)))
+        // In the program both come in one turn, which began with no key held.
+        released(mut d)
+        step(mut d, .Quit)
+        spin(mut d, mut runner, 1)
+        assert ids(d) == [1, 2] && statuses(d) == [.Unsaved, .Unsaved] && d.closing.is_empty()
+    }
+}
+
+test "closing or quitting while a new mark is drawn warns" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)
+        open_capture(mut d, mut runner)?
+        open_capture(mut d, mut runner, "/tmp/bitemark-2.png")?
+        let _ = heard_back()
+        draw_on(mut d, 1)
+        assert d.editors[0].state.draft.is_some() && d.editors[0].state.doc.annotations.is_empty()
+        click_on(mut d, mut runner, .Closed(.Editor(1)))
+        assert ids(d) == [1, 2] && statuses(d) == [.Unsaved, .None]
+        // Also over marks that are in a file.
+        d.editors[1].state.doc.add(a_mark())
+        d.editors[1].state.saved = true
+        // With the box tool the press does not take the arrow.
+        step(mut d, .Editor { id: 2, msg: .Pick(.Frame) })
+        draw_on(mut d, 2)
+        assert d.editors[1].state.held.is_none()
+        click_on(mut d, mut runner, .Quit)
+        assert ids(d) == [1, 2] && statuses(d) == [.Unsaved, .Unsaved]
+    }
+}
+
+test "a saved mark being moved is not a new one, and its editor closes" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        let _ = heard_back()
+        d.editors[0].state.saved = true
+        d.editors[0].state.draft = .Some(a_mark())
+        d.editors[0].state.held = .Some(Held { grip: .None, moving: true })
+        click_on(mut d, mut runner, .Closed(.Editor(1)))
+        assert ids(d) == [2]
+    }
+}
+
+test "a refused quit does not forget a copied editor that waits for its key" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        let _ = heard_back()
+        std.sys.Fs.write("/key-down", [1u8])?
+        step(mut d, .Editor { id: 1, msg: .Copy })
+        spin(mut d, mut runner, 1)
+        click_on(mut d, mut runner, .Quit)
+        assert d.editors[0].copied && statuses(d) == [.Copied, .Unsaved]
+        std.sys.Fs.remove("/key-down")?
+        step(mut d, .Tick)
+        spin(mut d, mut runner, 1)
+        assert ids(d) == [2] && heard_back() == ["stay", "bite"]
+    }
+}
+
+test "a copied editor that is warned about newer marks waits for the answer" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)
+        open_capture(mut d, mut runner)?
+        open_capture(mut d, mut runner, "/tmp/bitemark-2.png")?
+        let _ = heard_back()
+        std.sys.Fs.write("/key-down", [1u8])?
+        step(mut d, .Editor { id: 1, msg: .Copy })
+        spin(mut d, mut runner, 1)
+        draw_on(mut d, 1)
+        step(mut d, .Editor { id: 1, msg: .Drag { kind: .End, from: bitemark.core.Point {}, to: bitemark.core.Point { x: 80, y: 80 } } })
+        assert !d.editors[0].state.taken
+        click_on(mut d, mut runner, .Quit)
+        assert ids(d) == [1, 2] && d.editors[0].state.status == .Unsaved
+        std.sys.Fs.remove("/key-down")?
+        step(mut d, .Tick)
+        spin(mut d, mut runner, 1)
+        assert ids(d) == [1, 2] && !d.editors[0].copied
+    }
+}
+
+test "a repeat that waited while a close did its request is not a second press" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "pasteboard busy" }))
+        step(mut d, .Editor { id: 1, msg: .Copy })
+        step(mut d, .Closed(.Editor(1)))
+        // The key is already up when the turn looks at it, and the warning comes after the copy.
+        spin(mut d, mut runner, 1)
+        assert statuses(d) == [.Unsaved, .None]
+        step(mut d, .Closed(.Editor(1)))
+        spin(mut d, mut runner, 1)
+        assert ids(d) == [1, 2]
     }
 }

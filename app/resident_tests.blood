@@ -478,6 +478,19 @@ test "a quit asked in the editor ends both" {
     }
 }
 
+test "a quit that the editor says after a stay ends the resident program that had asked" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running()
+        hotkey(mut r)
+        hears(mut r, ["got"])
+        pick(mut r, .Quit)
+        // The `stay` is for a quit of the editor, which then leaves for the one asked here.
+        editor_ends(mut r, ["stay", "quit"])?
+        assert r.done
+    }
+}
+
 test "ending with a capture that no editor took leaves it in the folder" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
         prepare()?
