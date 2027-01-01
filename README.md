@@ -5,7 +5,7 @@
 
 # Bitemark
 
-Bitemark is a screenshot tool for macOS. Press a hotkey, select an area, point at what matters and paste it anywhere.
+Bitemark is a screenshot tool for macOS. Press a hotkey, select an area, and it is already on your clipboard. Point at what matters, copy again and paste it anywhere.
 
 It lives in the menu bar. There is no account and nothing is uploaded.
 
@@ -13,6 +13,8 @@ It lives in the menu bar. There is no account and nothing is uploaded.
 
 ## What it does
 
+- **Copies right away:** the capture is ready to paste when you let go of the mouse. Settings has what happens next: show it, copy it, save it.
+- **Waits quietly:** about 11 MB of memory in the menu bar, and no processor.
 - **Marks:** arrows, boxes and text on red labels.
 - **Captures:** an area, the whole screen, or an area after 3 seconds.
 - **Opens:** an image file, or the image on your clipboard.
@@ -59,6 +61,8 @@ The full plan is in [docs/ROADMAP.md](docs/ROADMAP.md), in Spanish.
 export PATH="$HOME/.blood/bin:$PATH"
 blood check && blood lint && blood test
 ```
+
+`scripts/bench.sh --idle` compares its size, memory and processor with Shottr. `scripts/bench.sh --help` has the rest.
 
 What we learned about the language is in [docs/BLOOD-NOTES.md](docs/BLOOD-NOTES.md).
 
