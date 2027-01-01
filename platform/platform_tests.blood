@@ -316,6 +316,20 @@ test "a tab or a line break takes the place of a space" {
     }
 }
 
+test "invisible characters take no place" {
+    let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    let bytes = fonts.bold.bytes.view_of()
+    let (w, h) = bitemark.core.text_size(bytes, "ab", 28)?
+    let plain = bitemark.core.text_bitmap(bytes, "ab", 28, w, h, 0)?
+    for content in ["a\u{200B}b", "a\u{2060}b", "a\u{AD}b", "a\u{200D}b", "\u{FEFF}ab"] {
+        assert content.len() > 2
+        assert bitemark.core.has_glyphs(bytes, content)?
+        let (other_w, other_h) = bitemark.core.text_size(bytes, content, 28)?
+        assert other_w == w && other_h == h
+        assert bitemark.core.text_bitmap(bytes, content, 28, w, h, 0)?.pixels == plain.pixels
+    }
+}
+
 test "the letters start after the side padding" {
     let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
     let bitmap = written(fonts.bold.bytes.view_of(), "H")?

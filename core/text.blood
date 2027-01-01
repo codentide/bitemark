@@ -21,6 +21,7 @@ pub fn text_size(font: [u8], content: str, px: i64) -> (i64, i64) fails { TextEr
         let k = units_to_pixels(face, px)
         let advance = 0.0
         for ch in content.chars() {
+            if is_invisible(ch) { continue }
             advance += face.advance_width(glyph_of(face, ch)).to_f64() * k
         }
         let height = (metrics.ascent - metrics.descent).to_f64()
@@ -33,7 +34,7 @@ pub fn has_glyphs(font: [u8], content: str) -> bool fails { TextError } {
     try {
         let face = text.font.Face.from_bytes(font)?
         for ch in content.chars() {
-            if face.glyph_id(shown_code(ch)).is_none() { return false }
+            if !is_invisible(ch) && face.glyph_id(shown_code(ch)).is_none() { return false }
         }
         true
     } catch { text.font.Error { .. } => fail TextError {} }
@@ -54,6 +55,7 @@ pub fn text_bitmap(font: [u8], content: str, px: i64, w: i64, h: i64, cut: u64) 
         let baseline = text_rise(px).to_f64() + metrics.ascent.to_f64()
         let sink = GlyphSink { path: svg.path_buf_new(256), x: text_margin(px).to_f64(), y: baseline, k: k }
         for ch in content.chars() {
+            if is_invisible(ch) { continue }
             let glyph = glyph_of(face, ch)
             face.outline_into(glyph, mut outlines, mut sink)?
             sink.x += face.advance_width(glyph).to_f64() * k
@@ -123,6 +125,13 @@ priv fn units_to_pixels(face: text.font.Face, px: i64) -> f64 {
 
 priv fn glyph_of(face: text.font.Face, ch: std.text.Char) -> text.font.GlyphId {
     face.glyph_id(shown_code(ch)) ?? text.font.GlyphId.NOTDEF
+}
+
+/// Characters without width that pasted texts bring, such as the zero width space. The window hides
+/// them, but fonts can give them the width of a letter.
+priv fn is_invisible(ch: std.text.Char) -> bool {
+    let code: u32 = ch
+    code == 0xAD || (code >= 0x200B && code <= 0x200D) || code == 0x2060 || code == 0xFEFF
 }
 
 /// A text has a single line, so line breaks and tabs count as spaces.
