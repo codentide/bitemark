@@ -356,6 +356,10 @@ pub fn notify(mut s: State, status: Status) {
     if has_toast(status) { s.told = status }
 }
 
+/// Shows that the same image was copied again, as a held Cmd+C does. The status lasts longer, and the
+/// jaws do not start over.
+priv fn copied_again(mut s: State) { s.age = std.num.min(s.age, 2 * BITE) }
+
 /// Puts the notice of a failed save back up, if something else took its place.
 priv fn remind(mut s: State) {
     if s.status != .SaveFailed { notify(mut s, .SaveFailed) }

@@ -66,7 +66,7 @@ pub fn perform(mut s: State, source: image.Image, font: [u8]) -> bool needs { st
         }
         if status == .Copied { copied = true }
         if status == .SaveFailed { failed = true }
-        notify(mut s, status)
+        if status == .Copied && s.status == .Copied { copied_again(mut s) } else { notify(mut s, status) }
     }
     // How a later request went does not take the place of a failed save.
     if failed { remind(mut s) }

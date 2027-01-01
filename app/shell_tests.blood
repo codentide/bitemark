@@ -1540,6 +1540,14 @@ test "with closing off a copy leaves its editor open, and only its button bites"
         spin(mut d, mut runner, 2)
         assert ids(d) == [1] && d.editors[0].state.status == .Copied
         assert heard_back().is_empty()
+        // Held, it copies again without biting again.
+        ticks(mut d, 2 * BITE)
+        for _ in 0..40u64 {
+            step(mut d, .Tick)
+            step(mut d, .Editor { id: 1, msg: .Copy })
+            spin(mut d, mut runner, 1)
+            assert bite(d.editors[0].state) == 0.0 && d.editors[0].state.status == .Copied
+        }
         // Turned on later, it is for the next copy.
         d.panel.settings.close = true
         spin(mut d, mut runner, 2)
@@ -1602,12 +1610,17 @@ test "a held copy closes its editor when the key goes up, and not the one behind
         step(mut d, .Editor { id: 2, msg: .Copy })
         spin(mut d, mut runner, 2)
         // It repeats, longer than what the status lasts.
+        let bitten: u64 = 0
         for _ in 0..40u64 {
             step(mut d, .Tick)
             step(mut d, .Editor { id: 2, msg: .Copy })
             spin(mut d, mut runner, 1)
+            if bite(d.editors[1].state) > 0.0 { bitten += 1 }
         }
         assert ids(d) == [1, 2] && heard_back().is_empty()
+        // One bite, and then it says that it is copied. The image was copied once.
+        assert bitten > 0 && bitten <= 2 * BITE && d.editors[1].state.status == .Copied
+        assert ui.desktop.MemoryDesktopCtrl.clipboard_png_history().len() == 1
         std.sys.Fs.remove("/key-down")?
         step(mut d, .Tick)
         spin(mut d, mut runner, 1)

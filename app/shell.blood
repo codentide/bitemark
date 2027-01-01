@@ -277,6 +277,11 @@ priv fn editor_root() -> ui.Id { ui.key("editor").child("root") }
 /// Gives a message to its editor, and passes on what the editor asks for.
 priv fn edit(mut d: Desk, id: u64, move msg: Msg, mut cmds: ui.Cmds<AppMsg>) {
     let .Some(i) = find(d, id) else { return }
+    if d.editors[i].copied && msg == .Copy {
+        // It waits for the key to close, and this is the key repeating.
+        copied_again(mut d.editors[i].state)
+        return
+    }
     let inner = ui.Cmds.new<Msg>()
     on(mut d.editors[i].state, move msg, mut inner)
     inner.drain { move effect =>
