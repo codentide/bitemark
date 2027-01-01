@@ -7,6 +7,12 @@ namespace bitemark.app
 const CASCADE: f32 = 24.0
 const CASCADE_STEPS: u64 = 8
 
+/// How often the keyboard is looked at while Settings records.
+const EXTRA_KEY_MS: i64 = 30
+
+/// How many ticks a key can be held for one step: longer than any notice lasts.
+const HELD_TICKS: u64 = 100
+
 /// `Anchor` is never visible: it stands in while no other window is open.
 @derive(Copy, Eq) pub enum Win { Anchor, Editor(u64), Settings }
 
@@ -23,6 +29,8 @@ pub struct Editor { pub id: u64, pub source: image.Image, pub state: State, pub 
     OpenSettings,
     Quit,
     Tick,
+    /// Time to look for F13 to F20, which no window receives.
+    ExtraKey,
 }
 
 /// `Editor` serves the program that waits in the menu bar. `Once` edits one image and ends with its
@@ -51,6 +59,7 @@ priv service System {
     fn screen_allowed() -> bool;
     fn bring_forward();
     fn key_down() -> bool;
+    fn extra_key() -> Option<(u8, ui.Mods)>;
     fn tell(message: str);
     fn hear(mut link: bitemark.platform.Link) -> bitemark.platform.Heard;
     fn say(mut link: bitemark.platform.Link, line: str) -> bool;
@@ -61,6 +70,7 @@ priv layer NativeSystem(): System needs { bitemark.platform.Native } {
     fn screen_allowed() -> bool { bitemark.platform.screen_allowed() }
     fn bring_forward() { bitemark.platform.bring_forward() }
     fn key_down() -> bool { bitemark.platform.key_down() }
+    fn extra_key() -> Option<(u8, ui.Mods)> { bitemark.platform.extra_key() }
     fn tell(message: str) { bitemark.platform.tell(message) }
     fn hear(mut link: bitemark.platform.Link) -> bitemark.platform.Heard { bitemark.platform.hear(mut link) }
     fn say(mut link: bitemark.platform.Link, line: str) -> bool { bitemark.platform.say(mut link, line) }
@@ -116,6 +126,14 @@ priv struct Desk {
     redraw: bool = false,
     /// A window is to be opened, so the next turn must not wait for an event.
     wake: bool = false,
+    /// A press did one step and its key may still be down: it repeats, and would walk the next ones.
+    key_held: bool = false,
+    /// Ticks since `key_held` was set.
+    held_ticks: u64 = 0,
+    /// The keyboard is to be looked at for F13 to F20 in this turn.
+    look_for_key: bool = false,
+    /// Whether one of them was held at the last look. The end of a recording does not reset it.
+    extra_down: bool = false,
 }
 
 priv fn desk(lang: Lang, linked: bool, config: str, system_folder: str, home: str) -> Desk needs { std.sys.Fs } {
@@ -206,14 +224,30 @@ priv fn remove_editor(mut d: Desk, i: u64) {
     let _ = d.editors.remove(i) catch { NotFound => return }
 }
 
-/// Removes the editor, unless the failure of a save has not been seen: then it is said again.
+/// A press did one step: no other one is taken until its key goes up.
+priv fn hold_key(mut d: Desk) {
+    d.key_held = true
+    d.held_ticks = 0
+}
+
+/// Removes the editor, unless something would be lost that the user does not know about: then it
+/// says what, and stays. The failure of a save that has not been seen goes first.
 priv fn close_editor(mut d: Desk, i: u64) {
     if d.editors[i].state.unseen {
         remind(mut d.editors[i].state)
-        d.redraw = true
+    } else if at_risk(d.editors[i].state, .Close) {
+        warn(mut d.editors[i].state, .Close)
     } else {
         remove_editor(mut d, i)
+        return
     }
+    hold_key(mut d)
+    d.redraw = true
+}
+
+/// Closes the editor once its requests are done. It is listed once, so that it is warned only once.
+priv fn close_later(mut d: Desk, id: u64) {
+    if !d.closing.contains(id) { d.closing.push(id) }
 }
 
 /// Closes the editors whose requests are done.
@@ -251,11 +285,13 @@ priv fn close_window(mut d: Desk, win: Win) {
         .Anchor => {}
         .Editor(id) => {
             let .Some(i) = find(d, id) else { return }
+            // What is being written counts as a mark, and is not lost.
+            confirm(mut d.editors[i].state)
             if d.editors[i].state.requests.is_empty() {
                 close_editor(mut d, i)
             } else {
                 // The loop does the requests first.
-                d.closing.push(id)
+                close_later(mut d, id)
             }
         }
         .Settings => {
@@ -282,6 +318,11 @@ priv fn edit(mut d: Desk, id: u64, move msg: Msg, mut cmds: ui.Cmds<AppMsg>) {
         copied_again(mut d.editors[i].state)
         return
     }
+    if msg == .Cancel {
+        // One press is one step, also when it closed its editor and another one took the key.
+        if d.key_held { return }
+        hold_key(mut d)
+    }
     let inner = ui.Cmds.new<Msg>()
     on(mut d.editors[i].state, move msg, mut inner)
     inner.drain { move effect =>
@@ -296,6 +337,12 @@ priv fn edit(mut d: Desk, id: u64, move msg: Msg, mut cmds: ui.Cmds<AppMsg>) {
             .After { .. } | .Animate { .. } | .Quit | .Fullscreen | .Authority { .. } => assert false,
         }
     }
+    if d.editors[i].state.leaving {
+        d.editors[i].state.leaving = false
+        close_window(mut d, .Editor(id))
+        // The next turn is the one that takes the window away.
+        d.wake = true
+    }
 }
 
 priv fn tick(mut d: Desk, mut cmds: ui.Cmds<AppMsg>) {
@@ -304,6 +351,11 @@ priv fn tick(mut d: Desk, mut cmds: ui.Cmds<AppMsg>) {
             let id = d.editors[i].id
             edit(mut d, id, .Tick, mut cmds)
         }
+    }
+    // A key that reads as held for good, as a stuck one does, must not block closing forever.
+    if d.key_held {
+        d.held_ticks += 1
+        if d.held_ticks >= HELD_TICKS { d.key_held = false }
     }
     d.redraw = true
 }
@@ -317,18 +369,42 @@ priv fn edit_panel(mut d: Desk, msg: PanelMsg) {
     if wish != .None { ask(mut d, .Wish(wish)) }
 }
 
+/// Presses in Settings the key of F13 to F20 that has just gone down. One that is still down when a
+/// refused shortcut starts recording again is not a new press.
+priv fn press_extra_key(mut d: Desk) needs { System } {
+    if !d.look_for_key { return }
+    d.look_for_key = false
+    // The recording may have ended since the timer asked for the look.
+    if !d.settings_open || !d.panel.recording { return }
+    let held = System.extra_key()
+    let was_down = d.extra_down
+    d.extra_down = held.is_some()
+    if was_down { return }
+    let .Some(pressed) = held else { return }
+    edit_panel(mut d, .Key { key: ui.KeyIn.F { n: pressed.0 }, mods: pressed.1 })
+    d.redraw = true
+}
+
 priv fn on_app(mut d: Desk, move msg: AppMsg, mut cmds: ui.Cmds<AppMsg>) {
     match move msg {
         AppMsg.Editor { id, msg: inner } => edit(mut d, id, move inner, mut cmds),
         AppMsg.Panel(inner) => edit_panel(mut d, inner),
         AppMsg.Link => d.link_ready = true,
-        AppMsg.Closed(win) => close_window(mut d, win),
+        AppMsg.Closed(win) => {
+            // A key that closes repeats, and would close what it has only warned about.
+            if !(d.key_held && win is .Editor(_)) {
+                close_window(mut d, win)
+                // It repeats on the next window too, which this press was not meant for.
+                hold_key(mut d)
+            }
+        }
         AppMsg.Changed { win, focused } => {
             if win == .Settings && !focused { edit_panel(mut d, .Stop) }
         }
         AppMsg.OpenSettings => ask(mut d, .OpenSettings),
         AppMsg.Quit => ask(mut d, .Quit),
         AppMsg.Tick => tick(mut d, mut cmds),
+        AppMsg.ExtraKey => d.look_for_key = true,
     }
 }
 
@@ -664,26 +740,39 @@ priv fn read_link(mut d: Desk, late: bool) needs { std.sys.Fs, System } {
 }
 
 priv fn finish_requests(mut e: Editor, fonts: bitemark.platform.Fonts) needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
-    e.copied = perform(mut e.state, e.source, fonts.bold.bytes.view_of())
+    // Never back to false here: a copied editor may still be waiting for its key to close.
+    if perform(mut e.state, e.source, fonts.bold.bytes.view_of()) { e.copied = true }
 }
 
-/// Does what is pending in every editor, and ends the program unless the failure of a save has
-/// not been seen: then its window comes forward. True when the program ends.
-priv fn quit(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bitemark.platform.Fonts) -> bool needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host, ui.WindowHost, System } {
+/// Does what is pending in every editor, and ends the program unless something would be lost that
+/// the user does not know about: then each editor with it says so, and the first one comes forward.
+/// `by` is who asks. True when the program ends.
+priv fn quit(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bitemark.platform.Fonts, by: Warner) -> bool needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host, ui.WindowHost, System } {
     for i in 0..d.editors.len() {
+        confirm(mut d.editors[i].state)
         finish_requests(mut d.editors[i], fonts)
     }
     let shown = false
     for i in 0..d.editors.len() {
-        if !d.editors[i].state.unseen { continue }
-        remind(mut d.editors[i].state)
+        if d.editors[i].state.unseen {
+            remind(mut d.editors[i].state)
+        } else if at_risk(d.editors[i].state, by) {
+            warn(mut d.editors[i].state, by)
+        } else {
+            continue
+        }
         if shown { continue }
         shown = true
         let win_id = Win.Editor(d.editors[i].id)
         let _ = runner.with_window(win_id) { win => win.set_visible(true) }
         System.bring_forward()
     }
-    if shown { return false }
+    if shown {
+        // A close still waiting must not take a warned editor in this same turn.
+        d.closing.clear()
+        hold_key(mut d)
+        return false
+    }
     runner.request_quit()
     true
 }
@@ -701,8 +790,9 @@ priv fn opening(d: Desk) -> bool {
     false
 }
 
-/// True when the program ends, and nothing else is to be done.
-priv fn act(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, job: Job, fonts: bitemark.platform.Fonts) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, ui.WindowHost, System } {
+/// True when the program ends, and nothing else is to be done. `held` says that a key was already
+/// held when the turn began.
+priv fn act(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, job: Job, fonts: bitemark.platform.Fonts, held: bool) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, ui.WindowHost, System } {
     match job {
         .Open { path, saved } => {
             let source = received_image(mut d, path)
@@ -726,14 +816,19 @@ priv fn act(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, job: Job, fonts
         }
         // Quitting now would lose a capture that nobody has seen.
         .Quit => {
-            if !opening(d) && quit(mut d, mut runner, fonts) {
+            // While the key of another step is down, this is its repeat.
+            if !held && !d.key_held && !opening(d) && quit(mut d, mut runner, fonts, .Quit) {
                 report_back(mut d, .Quit)
                 return true
             }
             report_back(mut d, .Stay)
         }
         .Leave => {
-            if !opening(d) && quit(mut d, mut runner, fonts) { return true }
+            if !held && !d.key_held && !opening(d) && quit(mut d, mut runner, fonts, .Leave) {
+                // A `Stay` for a quit of this program may have made it forget that it asked.
+                report_back(mut d, .Quit)
+                return true
+            }
             report_back(mut d, .Stay)
         }
     }
@@ -781,6 +876,10 @@ priv fn tend(mut e: Editor, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bitem
         finish_requests(mut e, fonts)
         changed = true
     }
+    // The field has its own cursor.
+    let cursor: ui.PointerCursor = if e.state.over && e.state.typing.is_none() { .Pointer } else { .Default }
+    // False means that the window is gone, and its cursor with it.
+    let _ = runner.with_window(win_id) { win => let _ = win.set_cursor(cursor) }
     changed
 }
 
@@ -818,10 +917,15 @@ priv fn tend_all(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bit
 priv fn close_copied(mut d: Desk) needs { System } {
     for i in 0..d.editors.len() {
         if !d.editors[i].copied { continue }
+        // The notice is about marks made after the copy: only the user answers it.
+        if d.editors[i].state.status == .Unsaved {
+            d.editors[i].copied = false
+            continue
+        }
         if d.panel.settings.close && d.editors[i].state.status == .Copied && System.key_down() { continue }
         d.editors[i].copied = false
         if !d.panel.settings.close { continue }
-        d.closing.push(d.editors[i].id)
+        close_later(mut d, d.editors[i].id)
         report_back(mut d, .Bite)
         // The next turn is the one that takes the window away.
         d.wake = true
@@ -915,7 +1019,10 @@ priv fn declare(d: Desk, mut shell: ui.app.Shell<Win, AppMsg>) {
     }
     let fd = watched(d)
     if fd >= 0 { shell.fd(fd, AppMsg.Link) }
-    if telling(d) { shell.every("tick", std.time.millis(TICK_MS), AppMsg.Tick) }
+    // The ticks also wake the loop to see a held key go up.
+    if telling(d) || d.key_held { shell.every("tick", std.time.millis(TICK_MS), AppMsg.Tick) }
+    // A timer of its own: `Tick` ages the notices.
+    if d.settings_open && d.panel.recording { shell.every("extra-key", std.time.millis(EXTRA_KEY_MS), AppMsg.ExtraKey) }
 }
 
 priv fn draw_editor(id: u64, s: State, mut v: ui.View<AppMsg>) {
@@ -943,6 +1050,8 @@ priv fn draw_window(win: Win, d: Desk, mut v: ui.View<AppMsg>) {
 /// One turn of the program: the screen, and then what was asked of the system. False when the
 /// program ends.
 priv fn one_turn(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bitemark.platform.Fonts) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, ui.WindowHost, System } {
+    // A repeat that waited during a slow turn is read once its key is already up.
+    let held = d.key_held
     let running = runner.next(
         mut d,
         { s, shell => declare(s, mut shell) },
@@ -950,6 +1059,7 @@ priv fn one_turn(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bit
         on_app,
     )
     if !running { return false }
+    if d.key_held && !System.key_down() { d.key_held = false }
     if !d.started {
         d.started = true
         // What was said before the first turn is already there.
@@ -966,6 +1076,8 @@ priv fn one_turn(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bit
         d.link_ready = false
         read_link(mut d, false)
     }
+    // Before the jobs are taken, so a new shortcut is asked for in this turn.
+    press_extra_key(mut d)
     if d.linked && !d.alone { System.flush(mut d.link) }
     let jobs = std.mem.take(mut d.jobs)
     // A quit goes last: what came with it is opened first.
@@ -973,7 +1085,7 @@ priv fn one_turn(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bit
         for job in jobs {
             if leaves(job) != last { continue }
             d.redraw = true
-            if act(mut d, mut runner, job, fonts) { break }
+            if act(mut d, mut runner, job, fonts, held) { break }
         }
     }
     drop_unopened(mut d) { win => runner.has_open_error(win) }

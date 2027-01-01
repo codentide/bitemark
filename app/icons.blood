@@ -5,10 +5,12 @@ const ARROW_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2
 const FRAME_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,36H40A20,20,0,0,0,20,56V200a20,20,0,0,0,20,20H216a20,20,0,0,0,20-20V56A20,20,0,0,0,216,36Zm-4,160H44V60H212Z"/></svg>"#
 const TEXT_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M212,56V88a12,12,0,0,1-24,0V68H140V188h20a12,12,0,0,1,0,24H96a12,12,0,0,1,0-24h20V68H68V88a12,12,0,0,1-24,0V56A12,12,0,0,1,56,44H200A12,12,0,0,1,212,56Z"/></svg>"#
 const UNDO_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M236,144a68.07,68.07,0,0,1-68,68H80a12,12,0,0,1,0-24h88a44,44,0,0,0,0-88H61l27.52,27.51a12,12,0,0,1-17,17l-48-48a12,12,0,0,1,0-17l48-48a12,12,0,1,1,17,17L61,76H168A68.08,68.08,0,0,1,236,144Z"/></svg>"#
+const MOVE_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224.15,179.17l-46.83-46.82,37.93-13.51.76-.3a20,20,0,0,0-1.76-37.27L54.16,29A20,20,0,0,0,29,54.16L81.27,214.24A20,20,0,0,0,118.54,216c.11-.25.21-.5.3-.76l13.51-37.92,46.83,46.82a20,20,0,0,0,28.28,0l16.69-16.68A20,20,0,0,0,224.15,179.17Zm-30.83,25.17-48.48-48.48A20,20,0,0,0,130.7,150a20.66,20.66,0,0,0-3.74.35A20,20,0,0,0,112.35,162c-.11.25-.21.5-.3.76L100.4,195.5,54.29,54.29l141.21,46.1-32.71,11.66c-.26.09-.51.19-.76.3a20,20,0,0,0-6.17,32.48h0l48.49,48.48Z"/></svg>"#
+const REDO_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M167.51,127.51,195,100H88a44,44,0,0,0,0,88h88a12,12,0,0,1,0,24H88A68,68,0,0,1,88,76H195L167.51,48.49a12,12,0,1,1,17-17l48,48a12,12,0,0,1,0,17l-48,48a12,12,0,0,1-17-17Z"/></svg>"#
 /// The mark of a tick in Settings.
 const CHECK_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M232.5 80.5l-128 128a12 12 0 0 1-17 0l-56-56a12 12 0 0 1 17-17L96 183 215.5 63.5a12 12 0 0 1 17 17Z"/></svg>"#
 
-@derive(Copy, Eq) priv enum Icon { Arrow, Frame, Text, Undo }
+@derive(Copy, Eq) priv enum Icon { Arrow, Frame, Text, Undo, Move, Redo }
 
 /// The color an icon is drawn with.
 @derive(Copy, Eq) priv enum Ink { Text, Idle, Off }
@@ -33,6 +35,8 @@ priv fn icon_slot(icon: Icon, ink: Ink) -> u64 {
         .Frame => 1,
         .Text => 2,
         .Undo => 3,
+        .Move => 4,
+        .Redo => 5,
     }
     let column: u64 = match ink {
         .Text => 0,
@@ -50,6 +54,8 @@ priv fn icon_pixels(icon: Icon, side: u64, ink: bitemark.core.Rgb) -> Option<Vec
         .Frame => FRAME_SVG,
         .Text => TEXT_SVG,
         .Undo => UNDO_SVG,
+        .Move => MOVE_SVG,
+        .Redo => REDO_SVG,
     }
     svg_pixels(document, side, ink)
 }
@@ -73,11 +79,11 @@ priv fn svg_pixels(document: str, side: u64, ink: bitemark.core.Rgb) -> Option<V
 /// An image that cannot be made stays empty.
 priv fn upload_icons(mut s: State, mut win: ui.Window, density: f32) needs { ui.WindowHost } {
     let side = (16.0 * density).round().to_u64()
-    let icons: Vec<ui.ImageId> = Vec.filled(12, ui.ImageId { raw: 0 })
-    for icon in [Icon.Arrow, Icon.Frame, Icon.Text, Icon.Undo] {
+    let icons: Vec<ui.ImageId> = Vec.filled(18, ui.ImageId { raw: 0 })
+    for icon in [Icon.Arrow, Icon.Frame, Icon.Text, Icon.Undo, Icon.Move, Icon.Redo] {
         for ink in [Ink.Text, Ink.Idle, Ink.Off] {
-            // Only Undo is ever off.
-            if ink == .Off && icon != .Undo { continue }
+            // Only Undo and Redo are ever off.
+            if ink == .Off && icon != .Undo && icon != .Redo { continue }
             if icon_pixels(icon, side, ink_color(ink)) is .Some(pixels) {
                 icons[icon_slot(icon, ink)] = win.upload_image(pixels.view_of(), side, side)
             }

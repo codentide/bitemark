@@ -31,6 +31,7 @@ pub extern service Native {
     fn menu_update(shortcut: [u8], login: bool) = "bm_menu_update"
     fn bring_forward() = "bm_bring_forward"
     fn key_down() -> bool = "bm_key_down"
+    fn extra_key() -> u32 = "bm_extra_key"
     fn screen_allowed() -> bool = "bm_screen_allowed"
     fn ask_for_screen() = "bm_ask_for_screen"
     fn login_on() -> bool = "bm_login_on"
@@ -351,6 +352,15 @@ pub fn key_down() -> bool needs { Native } {
         .MacOs => macos_key_down(),
         .Windows => windows_key_down(),
         .Linux | .Wasm => linux_key_down(),
+    }
+}
+
+/// The key of F13 to F20 that is held right now, if any, as its number and the modifiers with it.
+pub fn extra_key() -> Option<(u8, ui.Mods)> needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_extra_key(),
+        .Windows => windows_extra_key(),
+        .Linux | .Wasm => linux_extra_key(),
     }
 }
 

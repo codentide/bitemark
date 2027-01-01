@@ -64,7 +64,10 @@ pub fn perform(mut s: State, source: image.Image, font: [u8]) -> bool needs { st
             .Copy => copy(s, source, font),
             .Save => save(mut s, source, font),
         }
-        if status == .Copied { copied = true }
+        if status == .Copied {
+            copied = true
+            s.taken = true
+        }
         if status == .SaveFailed { failed = true }
         if status == .Copied && s.status == .Copied { copied_again(mut s) } else { notify(mut s, status) }
     }
@@ -159,7 +162,7 @@ priv fn refresh(mut s: State, mut win: ui.Window, move stale: Stale, font: [u8])
     }
     for preview in stale.fresh {
         let i = s.previews.len()
-        let id = upload_text(mut win, s.doc.annotations[i], preview, font)
+        let id = if preview.id.raw != 0 { preview.id } else { upload_text(mut win, s.doc.annotations[i], preview, font) }
         s.previews.push(Preview { text: preview.text.clone(), px: preview.px, cut: preview.cut, id: id })
     }
 }

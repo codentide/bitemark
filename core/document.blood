@@ -29,11 +29,12 @@ pub const DOT: Rgb = Rgb { r: 35, g: 33, b: 30 }
 
 /// `width` is the stroke width in image pixels. `Frame` is a box: `line` holds two
 /// opposite corners, in any order. In a `Text`, `at` is the top left corner of its label,
-/// `px` the font size in image pixels, and `w` and `h` what `text_size` gave.
+/// `px` the font size in image pixels, `w` and `h` what `text_size` gave, and `cut` chooses the
+/// shape of the label, as in `label_outline`.
 @derive(Eq) pub enum Annotation {
     Arrow { line: Line, width: i64 },
     Frame { line: Line, width: i64 },
-    Text { at: Point, text: str, px: i64, w: i64, h: i64 },
+    Text { at: Point, text: str, px: i64, w: i64, h: i64, cut: u64 },
 }
 
 pub struct Document {
@@ -43,14 +44,69 @@ pub struct Document {
     /// The air left around what is outside the capture.
     pub pad: i64 = 0,
     pub grid: Grid = Grid {},
+    /// The changes of `annotations` that can be undone and redone. Writing the list directly is not
+    /// one, and is only safe before the first change: undo and redo put whole lists back, so what
+    /// was written since then is lost.
+    pub history: History = History {},
 }
 
-pub fn Document.add(mut d: Document, move a: Annotation) { d.annotations.push(move a) }
+/// Whole lists of annotations, as they were before each change, the nearest one last.
+pub struct History {
+    priv past: Vec<Vec<Annotation>> = [],
+    priv ahead: Vec<Vec<Annotation>> = [],
+}
 
-/// Removes the last annotation. False if there was none.
-pub fn Document.undo(mut d: Document) -> bool {
-    let _ = d.annotations.pop() catch { NotFound => return false }
+/// Puts `a` on top of the others.
+pub fn Document.add(mut d: Document, move a: Annotation) {
+    remember(mut d)
+    d.annotations.push(move a)
+}
+
+/// Puts `a` in the place of the annotation `i`. False, without a change, if there is none or
+/// it is equal to `a`.
+pub fn Document.replace(mut d: Document, i: u64, move a: Annotation) -> bool {
+    if i >= d.annotations.len() || d.annotations[i] == a { return false }
+    remember(mut d)
+    d.annotations[i] = move a
     true
+}
+
+/// Takes out the annotation `i`. False if there is none.
+pub fn Document.remove(mut d: Document, i: u64) -> bool {
+    if i >= d.annotations.len() { return false }
+    remember(mut d)
+    let _ = d.annotations.remove(i) catch { NotFound => return false }
+    true
+}
+
+/// Takes back the last change. False if there is none.
+pub fn Document.undo(mut d: Document) -> bool {
+    let before = d.history.past.pop() catch { NotFound => return false }
+    d.history.ahead.push(std.mem.replace(mut d.annotations, move before))
+    true
+}
+
+/// Does again the last change that was undone. False if there is none.
+pub fn Document.redo(mut d: Document) -> bool {
+    let after = d.history.ahead.pop() catch { NotFound => return false }
+    d.history.past.push(std.mem.replace(mut d.annotations, move after))
+    true
+}
+
+/// Whether `undo` has a change to take back.
+pub fn Document.can_undo(d: Document) -> bool { !d.history.past.is_empty() }
+
+/// Whether `redo` has a change to do again.
+pub fn Document.can_redo(d: Document) -> bool { !d.history.ahead.is_empty() }
+
+/// Keeps the list as it is before a change, which leaves nothing to redo.
+priv fn remember(mut d: Document) {
+    let list: Vec<Annotation> = Vec.with_capacity(d.annotations.len())
+    for i in 0..d.annotations.len() {
+        list.push(copy_of(d.annotations[i]))
+    }
+    d.history.past.push(move list)
+    d.history.ahead.clear()
 }
 
 /// Far beyond any screen, and small enough that sums of coordinates never overflow.
@@ -110,13 +166,133 @@ pub fn label_outline(w: i64, h: i64, cut: u64) -> [Vertex; 6] {
     out
 }
 
-/// How many texts there are before the annotation `i`: it chooses the cut of a text at `i`.
-pub fn cut_at(doc: Document, i: u64) -> u64 {
-    let count: u64 = 0
-    for j in 0..std.num.min(i, doc.annotations.len()) {
-        if doc.annotations[j] is .Text { .. } { count += 1 }
+/// The cut for a new text: the one after the cut of the last text, or 0 for the first.
+/// It stays from 0 to 3, which is all that `label_outline` tells apart, so no cut makes it trap.
+pub fn next_cut(doc: Document) -> u64 {
+    let next: u64 = 0
+    for i in 0..doc.annotations.len() {
+        // Reduced before adding: `cut + 1` traps on the largest cut.
+        if doc.annotations[i] is .Text { cut, .. } { next = (cut % 4 + 1) % 4 }
     }
-    count
+    next
+}
+
+/// A copy of an annotation, which is not `Copy` because of its text.
+pub fn copy_of(a: Annotation) -> Annotation {
+    match a {
+        .Arrow { line, width } => Annotation.Arrow { line: line, width: width },
+        .Frame { line, width } => Annotation.Frame { line: line, width: width },
+        .Text { at, text: content, px, w, h, cut } => Annotation.Text { at: at, text: content.clone(), px: px, w: w, h: h, cut: cut },
+    }
+}
+
+/// What a resize drags: an end of an arrow, or a corner of a box or of a label.
+@derive(Copy, Eq) pub enum Grip { From, To, TopLeft, TopRight, BottomLeft, BottomRight }
+
+/// `a` with every point moved by `dx`, `dy`. Sizes stay.
+pub fn moved(a: Annotation, dx: i64, dy: i64) -> Annotation {
+    match a {
+        .Arrow { line, width } => Annotation.Arrow { line: Line { from: shifted(line.from, dx, dy), to: shifted(line.to, dx, dy) }, width: width },
+        .Frame { line, width } => Annotation.Frame { line: Line { from: shifted(line.from, dx, dy), to: shifted(line.to, dx, dy) }, width: width },
+        .Text { at, text: content, px, w, h, cut } => Annotation.Text { at: shifted(at, dx, dy), text: content.clone(), px: px, w: w, h: h, cut: cut },
+    }
+}
+
+/// `a` after `grip` went `dx`, `dy` from where it is. No movement, or a grip that the annotation
+/// does not have, leaves an equal copy.
+///
+/// A box keeps the corner opposite to the grip, and gives `from` as the one that was top left,
+/// also when a side went past the opposite one. A box turned over thus comes back with its corners
+/// crossed: who needs the top left one takes the smaller `x` and `y` of both. A label keeps the opposite corner and its
+/// proportions: its font size follows the side that grew most, from `least` to `most`, and
+/// `font` is only read for it.
+pub fn resized(a: Annotation, grip: Grip, dx: i64, dy: i64, font: [u8], least: i64, most: i64) -> Annotation fails { TextError } {
+    // Before anything that could turn a box or bring a size within the limits.
+    if dx == 0 && dy == 0 { return copy_of(a) }
+    if grip == .From || grip == .To {
+        return match a {
+            .Arrow { line, width } => {
+                let from = if grip == .From { shifted(line.from, dx, dy) } else { line.from }
+                let to = if grip == .To { shifted(line.to, dx, dy) } else { line.to }
+                Annotation.Arrow { line: Line { from: from, to: to }, width: width }
+            }
+            .Frame { .. } | .Text { .. } => copy_of(a),
+        }
+    }
+    let left_grip = grip == .TopLeft || grip == .BottomLeft
+    let top_grip = grip == .TopLeft || grip == .TopRight
+    match a {
+        .Arrow { .. } => copy_of(a),
+        .Frame { line, width } => {
+            let left = limited(std.num.min(line.from.x, line.to.x))
+            let top = limited(std.num.min(line.from.y, line.to.y))
+            let right = limited(std.num.max(line.from.x, line.to.x))
+            let bottom = limited(std.num.max(line.from.y, line.to.y))
+            if left_grip { left = limited(left + limited(dx)) } else { right = limited(right + limited(dx)) }
+            if top_grip { top = limited(top + limited(dy)) } else { bottom = limited(bottom + limited(dy)) }
+            Annotation.Frame { line: Line { from: Point { x: left, y: top }, to: Point { x: right, y: bottom } }, width: width }
+        }
+        .Text { at, text: content, px, w, h, cut } => {
+            if w <= 0 || h <= 0 { return copy_of(a) }
+            let wide = limited(w)
+            let high = limited(h)
+            // From the corner that stays to the one that is dragged: negative once past it.
+            let across = wide + if left_grip { -limited(dx) } else { limited(dx) }
+            let down = high + if top_grip { -limited(dy) } else { limited(dy) }
+            let factor = std.f64.max(across.to_f64() / wide.to_f64(), down.to_f64() / high.to_f64())
+            let low = limited(least)
+            // `least` wins if the limits cross, which `clamp` does not accept.
+            let highest = std.num.max(limited(most), low)
+            let size = std.f64.clamp((limited(px).to_f64() * factor).round(), low.to_f64(), highest.to_f64()).to_i64()
+            let (new_w, new_h) = text_size(font, content, size)?
+            let x = if left_grip { limited(at.x) + wide - new_w } else { at.x }
+            let y = if top_grip { limited(at.y) + high - new_h } else { at.y }
+            Annotation.Text { at: Point { x: x, y: y }, text: content.clone(), px: size, w: new_w, h: new_h, cut: cut }
+        }
+    }
+}
+
+priv fn shifted(p: Point, dx: i64, dy: i64) -> Point {
+    Point { x: limited(limited(p.x) + limited(dx)), y: limited(limited(p.y) + limited(dy)) }
+}
+
+/// Whether `p` is on the annotation. `reach` widens, in image pixels, what counts as a stroke;
+/// a label is only its box. The inside of a box is not part of it.
+pub fn touches(a: Annotation, p: Point, reach: i64) -> bool {
+    let slack = std.num.max(limited(reach), 0).to_f64()
+    match a {
+        .Arrow { line, width } => line.from != line.to && distance(p, line.from, line.to) <= half(width) + slack,
+        .Frame { line, width } => {
+            if line.from == line.to { return false }
+            let far = half(width) + slack
+            let second = Point { x: line.to.x, y: line.from.y }
+            let fourth = Point { x: line.from.x, y: line.to.y }
+            distance(p, line.from, second) <= far || distance(p, second, line.to) <= far
+                || distance(p, line.to, fourth) <= far || distance(p, fourth, line.from) <= far
+        }
+        .Text { at, w, h, .. } => {
+            let area = text_bounds(at, w, h)
+            p.x >= area.x && p.x < area.x + area.w && p.y >= area.y && p.y < area.y + area.h
+        }
+    }
+}
+
+/// Half the width of a stroke.
+priv fn half(width: i64) -> f64 { std.num.max(limited(width), 0).to_f64() / 2.0 }
+
+/// From `p` to the nearest point of the segment between `from` and `to`.
+priv fn distance(p: Point, from: Point, to: Point) -> f64 {
+    let x = limited(from.x).to_f64()
+    let y = limited(from.y).to_f64()
+    let dx = limited(to.x).to_f64() - x
+    let dy = limited(to.y).to_f64() - y
+    let px = limited(p.x).to_f64() - x
+    let py = limited(p.y).to_f64() - y
+    let len = dx * dx + dy * dy
+    let t = if len == 0.0 { 0.0 } else { std.f64.clamp((px * dx + py * dy) / len, 0.0, 1.0) }
+    let ex = px - t * dx
+    let ey = py - t * dy
+    (ex * ex + ey * ey).sqrt()
 }
 
 /// The sides of a box: top, bottom, left, right. They may overlap.

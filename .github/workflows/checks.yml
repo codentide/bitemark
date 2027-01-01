@@ -1,0 +1,31 @@
+# Checks, lints, tests and builds the app on each push and pull request.
+name: Checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood
+        shell: bash
+        run: |
+          version=$(sed -n 's/^ *toolchain: *"\([^"]*\)".*/\1/p' package.blood)
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$version"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+      - run: blood build -o bitemark

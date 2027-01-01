@@ -273,6 +273,17 @@ priv fn macos_bring_forward() needs { Native } { Native.bring_forward() }
 
 priv fn macos_key_down() -> bool needs { Native } { Native.key_down() }
 
+/// Reads the answer of `bm_extra_key`: the number of the key in the low 8 bits, then one bit each for
+/// Cmd, Shift, Option and Control. None unless the number is one of F13 to F20.
+priv fn extra_of(held: u32) -> Option<(u8, ui.Mods)> {
+    let n = held % 256
+    if n < 13 || n > 20 { return .None }
+    let mods = ui.Mods { cmd: held & 256 != 0, shift: held & 512 != 0, opt: held & 1024 != 0, ctrl: held & 2048 != 0 }
+    .Some((n.to_u8(), mods))
+}
+
+priv fn macos_extra_key() -> Option<(u8, ui.Mods)> needs { Native } { extra_of(Native.extra_key()) }
+
 priv fn macos_tell(message: str) needs { Native } { Native.tell(message) }
 
 priv fn macos_screen_allowed() -> bool needs { Native } { Native.screen_allowed() }

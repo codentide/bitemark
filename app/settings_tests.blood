@@ -17,11 +17,15 @@ test "the key codes are the ones of the system header" {
     for (n, code) in [(1u8, 122u32), (2u8, 120u32), (5u8, 96u32), (10u8, 109u32), (12u8, 111u32)] {
         assert judge(ui.KeyIn.F { n: n }, mods) == good(code, mods)
     }
+    for (n, code) in [(13u8, 105u32), (14u8, 107u32), (15u8, 113u32), (16u8, 106u32), (17u8, 64u32), (18u8, 79u32), (19u8, 80u32), (20u8, 90u32)] {
+        assert judge(ui.KeyIn.F { n: n }, mods) == good(code, mods)
+        assert judge(ui.KeyIn.F { n: n }, ui.Mods {}) == good(code, ui.Mods {})
+    }
     assert FIRST == Shortcut { code: 19, mods: cmd_shift() }
     // No code and no name twice.
-    for i in 0..48u64 {
+    for i in 0..56u64 {
         let (code, name, _) = KEYS[i]
-        for j in i + 1..48u64 {
+        for j in i + 1..56u64 {
             let (other_code, other_name, _) = KEYS[j]
             assert code != other_code && name != other_name
         }
@@ -39,7 +43,7 @@ test "a letter or a digit needs two modifiers with cmd or ctrl" {
 
 test "a function key is good alone and other keys are not keys" {
     assert judge(ui.KeyIn.F { n: 1 }, ui.Mods {}) == good(122, ui.Mods {})
-    assert judge(ui.KeyIn.F { n: 13 }, cmd_shift()) == .NotAKey
+    assert judge(ui.KeyIn.F { n: 21 }, cmd_shift()) == .NotAKey
     assert judge(.Space, cmd_shift()) == .NotAKey
     assert judge(.Enter, cmd_shift()) == .NotAKey
     assert chord('!', cmd_shift()) == .NotAKey
@@ -81,11 +85,28 @@ test "the settings go to a text and back" {
 test "reading never fails and keeps the defaults for what is wrong" {
     assert same(read_settings(""), Settings {})
     assert same(read_settings("nonsense\ncolor=red\nshortcut=cmd+opt+a"), Settings { shortcut: Shortcut { code: 0, mods: ui.Mods { opt: true, cmd: true } } })
-    for bad in ["", "cmd+c", "shift+cmd+4", "hyper+cmd+a", "shift+cmd+A", "shift+cmd+", "shift+cmd+f13", "+", "a"] {
+    for bad in ["", "cmd+c", "shift+cmd+4", "hyper+cmd+a", "shift+cmd+A", "shift+cmd+", "shift+cmd+f21", "+", "a"] {
         assert same(read_settings("shortcut=$bad\n"), Settings {})
     }
     assert read_settings("folder=relative/path\n").folder == ""
     assert read_settings("folder=\n").folder == ""
+}
+
+test "F13 to F20 are read, written and shown in the line for the menu" {
+    let cases: [(str, u32, ui.Mods, str); 2] = [("f13", 105, ui.Mods {}, "F13"), ("shift+cmd+f20", 90, cmd_shift(), "⇧⌘F20")]
+    for (written, code, mods, line) in cases {
+        let set = Settings { shortcut: Shortcut { code: code, mods: mods } }
+        assert same(read_settings("shortcut=$written\n"), set)
+        assert written_settings(set) == "shortcut=$written\nafter=show+copy\n"
+        assert std.text.join(shown(set.shortcut), "") == line
+    }
+}
+
+test "the refusal of a key fits in one line" {
+    for lang in [Lang.En, Lang.Es] {
+        let text = strings(lang).not_a_key
+        assert char_count(text) <= 47 && wrapped(text).len() == 1
+    }
 }
 
 priv fn after(show: bool, copy: bool, save: bool) -> After { After { show: show, copy: copy, save: save } }
@@ -327,7 +348,7 @@ test "the last tick does not go off, until the next press" {
     assert state.last_one && state.settings.after == after(false, true, false)
     assert state.refused == .Some(.NotRegistered)
     let row = after_row(state)
-    assert row.below == "Dejá al menos una activada." && row.below_ink == ACTION
+    assert row.below == "Deja al menos una activada." && row.below_ink == ACTION
     assert on_panel(mut state, .Toggle(.Show)) == .Keep
     assert !state.last_one && after_row(state).below_ink == IDLE
     assert state.refused == .Some(.NotRegistered)
@@ -349,7 +370,7 @@ test "a press on a tick ends the recording" {
 }
 
 test "the line below the ticks says what will happen" {
-    let es = ["Abre el editor. Copiás cuando quieras.", "Sin ventana: el ícono de arriba muerde cuando ya podés pegar.", "Sin ventana: el ícono de arriba muerde cuando se guardó.", "Ya podés pegar mientras se abre el editor.", "Guarda el original y abre el editor.", "Sin ventana: el ícono de arriba muerde cuando está lista.", "Copia y guarda el original, y abre el editor."]
+    let es = ["Abre el editor. Copia cuando quieras.", "Sin ventana: el ícono de arriba muerde cuando ya puedes pegar.", "Sin ventana: el ícono de arriba muerde cuando se guardó.", "Ya puedes pegar mientras se abre el editor.", "Guarda el original y abre el editor.", "Sin ventana: el ícono de arriba muerde cuando está lista.", "Copia y guarda el original, y abre el editor."]
     let en = ["Opens the editor. Copy when you want.", "No window: the icon above bites when you can paste.", "No window: the icon above bites when it is saved.", "You can paste while the editor opens.", "Saves the original and opens the editor.", "No window: the icon above bites when it is ready.", "Copies and saves the original, and opens the editor."]
     let all = sets()
     for i in 0..all.len() {
@@ -467,13 +488,13 @@ priv fn said(p: Panel) -> str {
 test "the screen says each state in Spanish" {
     let words = bitemark.platform.system_words(true)
     let state = panel()
-    assert said(state) == "Atajo|⇧ ⌘ 2|Cambiar|Captura desde cualquier app.\nAl capturar|show+copy||Ya podés pegar mientras se abre el editor.\nAl copiar|close||⌘C copia con tus marcas y cierra el editor.\nCarpeta|~/media/captures|Elegir…|${words.system_folder}\n"
+    assert said(state) == "Atajo|⇧ ⌘ 2|Cambiar|Captura desde cualquier app.\nAl capturar|show+copy||Ya puedes pegar mientras se abre el editor.\nAl copiar|close||⌘C copia con tus marcas y cierra el editor.\nCarpeta|~/media/captures|Elegir…|${words.system_folder}\n"
     state.recording = true
     state.settings.folder = "/shots"
     state.allowed = false
-    assert said(state) == "Atajo|apretá las teclas…|Cancelar|Escape cancela.\nAl capturar|show+copy||Ya podés pegar mientras se abre el editor.\nAl copiar|close||⌘C copia con tus marcas y cierra el editor.\nCarpeta|/shots|${words.use_system_folder}|Elegida por vos.\nGrabar pantalla|falta el permiso|Abrir permisos|${words.without_permission}\n"
+    assert said(state) == "Atajo|presiona las teclas…|Cancelar|Escape cancela.\nAl capturar|show+copy||Ya puedes pegar mientras se abre el editor.\nAl copiar|close||⌘C copia con tus marcas y cierra el editor.\nCarpeta|/shots|${words.use_system_folder}|Elegida por ti.\nGrabar pantalla|falta el permiso|Abrir permisos|${words.without_permission}\n"
     assert strings(.Es).settings == "Ajustes"
-    for (refused, line) in [(Refusal.NeedsModifier, "Usá dos o más antes de la letra, como ⇧⌘."), (Refusal.NotAKey, "Terminá con una letra, un número o F1 a F12."), (Refusal.Taken, words.shortcut_taken.clone()), (Refusal.NotRegistered, "No se pudo usar esa combinación."), (Refusal.NotStored, "No se pudo guardar el ajuste.")] {
+    for (refused, line) in [(Refusal.NeedsModifier, "Usa dos o más antes de la letra, como ⇧⌘."), (Refusal.NotAKey, "Termina con letra, número, F1 a F20 o PrtSc."), (Refusal.Taken, words.shortcut_taken.clone()), (Refusal.NotRegistered, "No se pudo usar esa combinación."), (Refusal.NotStored, "No se pudo guardar el ajuste.")] {
         state.refused = .Some(refused)
         let row = shortcut_row(state)
         assert row.below == line && row.below_ink == ACTION
@@ -489,7 +510,7 @@ test "the screen says each state in English" {
     state.allowed = false
     assert said(state) == "Shortcut|press the keys…|Cancel|Escape cancels.\nAfter capture|show+copy||You can paste while the editor opens.\nAfter copying|close||⌘C copies with your marks and closes it.\nFolder|/shots|${words.use_system_folder}|Chosen by you.\nScreen recording|missing permission|Open permissions|${words.without_permission}\n"
     assert strings(.En).settings == "Settings"
-    for (refused, line) in [(Refusal.NeedsModifier, "Use two or more before the letter, like ⇧⌘."), (Refusal.NotAKey, "End with a letter, a number or F1 to F12."), (Refusal.Taken, words.shortcut_taken.clone()), (Refusal.NotRegistered, "That combination could not be used."), (Refusal.NotStored, "The setting could not be saved.")] {
+    for (refused, line) in [(Refusal.NeedsModifier, "Use two or more before the letter, like ⇧⌘."), (Refusal.NotAKey, "End with a letter, number, F1 to F20 or PrtSc."), (Refusal.Taken, words.shortcut_taken.clone()), (Refusal.NotRegistered, "That combination could not be used."), (Refusal.NotStored, "The setting could not be saved.")] {
         state.refused = .Some(refused)
         assert shortcut_row(state).below == line
     }
