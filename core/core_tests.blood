@@ -592,7 +592,7 @@ test "the next cut follows the one of the last text" {
     doc.add(cut_label(0, 0, 0))
     doc.add(cut_label(0, 20, 5))
     doc.add(box_of(2, 2, 20, 20, 3))
-    assert next_cut(doc) == 6
+    assert next_cut(doc) == 2
     // The last of the list counts, not the largest.
     doc.add(cut_label(0, 40, 2))
     assert next_cut(doc) == 3
@@ -909,8 +909,68 @@ test "removing the first of three texts leaves the labels of the others as they 
     for i in from..before.pixels.len() {
         assert after.pixels[i] == before.pixels[i]
     }
+    // The two that stay are not painted with the cut of the first one.
+    let first = before.pixels.slice(0, from)
+    assert after.pixels.slice(from, 2 * from) != first
+    assert after.pixels.slice(2 * from, 3 * from) != first
     // The first row is now the plain capture.
     for i in 0..from {
         assert after.pixels[i] == 255
     }
+}
+
+test "the next cut stays small after any cut" {
+    assert next_cut(doc_of(cut_label(0, 0, 3))) == 0
+    assert next_cut(doc_of(cut_label(0, 0, std.u64.MAX))) == 0
+    assert next_cut(doc_of(cut_label(0, 0, std.u64.MAX - 1))) == 3
+}
+
+test "no movement gives an equal copy" {
+    let grips: [Grip; 6] = [.From, .To, .TopLeft, .TopRight, .BottomLeft, .BottomRight]
+    for grip in grips {
+        // Drawn backwards, it must not turn.
+        assert resized(box_of(50, 60, 10, 20, 4), grip, 0, 0, [], 1, 100)? == box_of(50, 60, 10, 20, 4)
+        // Larger than `most`, it must not shrink. The font is not read.
+        assert resized(big_label(), grip, 0, 0, [], 1, 12)? == big_label()
+        let far = std.i64.MAX
+        assert resized(arrow(far, far, 0, 0, 5), grip, 0, 0, [], 1, 100)? == arrow(far, far, 0, 0, 5)
+    }
+}
+
+test "a text is resized by the smallest i64 without a trap" {
+    let font = provide { std.sys.Host } { bold_font()? }
+    let bytes = font.view_of()
+    let low = std.i64.MIN
+    // Towards the left and up: out of the label from a left or top grip, and into it from the others.
+    assert resized(big_label(), .TopLeft, low, low, bytes, 12, 48)? == label_at(bytes, 48, .TopLeft)?
+    assert resized(big_label(), .TopRight, low, low, bytes, 12, 48)? == label_at(bytes, 48, .TopRight)?
+    assert resized(big_label(), .BottomLeft, low, low, bytes, 12, 48)? == label_at(bytes, 48, .BottomLeft)?
+    assert resized(big_label(), .BottomRight, low, low, bytes, 12, 48)? == label_at(bytes, 12, .BottomRight)?
+}
+
+priv fn label_from(x: i64, y: i64) -> Annotation {
+    Annotation.Text { at: Point { x: x, y: y }, text: "hola", px: 20, w: 100, h: 50, cut: 3 }
+}
+
+test "a text at the extremes of i64 is resized without a trap" {
+    let font = provide { std.sys.Host } { bold_font()? }
+    let bytes = font.view_of()
+    let (w, h) = text_size(bytes, "hola", 40)?
+    for x in [std.i64.MIN, std.i64.MAX] {
+        // The corner that stays is the top left one: `at` does not change.
+        let kept = resized(label_from(x, x), .BottomRight, 100, 0, bytes, 1, 200)?
+        assert kept == Annotation.Text { at: Point { x: x, y: x }, text: "hola", px: 40, w: w, h: h, cut: 3 }
+        // The one that stays is the bottom right one, worked out from `at` within the limit.
+        let edge = if x < 0 { -LIMIT } else { LIMIT }
+        let turned = resized(label_from(x, x), .TopLeft, -100, 0, bytes, 1, 200)?
+        assert turned == Annotation.Text { at: Point { x: edge + 100 - w, y: edge + 50 - h }, text: "hola", px: 40, w: w, h: h, cut: 3 }
+    }
+}
+
+test "the smallest size wins when the limits cross" {
+    let font = provide { std.sys.Host } { bold_font()? }
+    let bytes = font.view_of()
+    // Factors of 2 and of 0.5: both end at `least`.
+    assert resized(big_label(), .BottomRight, 100, 0, bytes, 48, 12)? == label_at(bytes, 48, .BottomRight)?
+    assert resized(big_label(), .BottomRight, -50, -25, bytes, 48, 12)? == label_at(bytes, 48, .BottomRight)?
 }

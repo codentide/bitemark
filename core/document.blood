@@ -44,7 +44,9 @@ pub struct Document {
     /// The air left around what is outside the capture.
     pub pad: i64 = 0,
     pub grid: Grid = Grid {},
-    /// The changes of `annotations` that can be undone and redone. Writing the list directly is not one.
+    /// The changes of `annotations` that can be undone and redone. Writing the list directly is not
+    /// one, and is only safe before the first change: undo and redo put whole lists back, so what
+    /// was written since then is lost.
     pub history: History = History {},
 }
 
@@ -165,10 +167,12 @@ pub fn label_outline(w: i64, h: i64, cut: u64) -> [Vertex; 6] {
 }
 
 /// The cut for a new text: the one after the cut of the last text, or 0 for the first.
+/// It stays from 0 to 3, which is all that `label_outline` tells apart, so no cut makes it trap.
 pub fn next_cut(doc: Document) -> u64 {
     let next: u64 = 0
     for i in 0..doc.annotations.len() {
-        if doc.annotations[i] is .Text { cut, .. } { next = cut + 1 }
+        // Reduced before adding: `cut + 1` traps on the largest cut.
+        if doc.annotations[i] is .Text { cut, .. } { next = (cut % 4 + 1) % 4 }
     }
     next
 }
@@ -194,14 +198,17 @@ pub fn moved(a: Annotation, dx: i64, dy: i64) -> Annotation {
     }
 }
 
-/// `a` after `grip` went `dx`, `dy` from where it is. A grip that the annotation does not
-/// have leaves an equal copy.
+/// `a` after `grip` went `dx`, `dy` from where it is. No movement, or a grip that the annotation
+/// does not have, leaves an equal copy.
 ///
 /// A box keeps the corner opposite to the grip, and gives `from` as the one that was top left,
-/// also when a side went past the opposite one. A label keeps the opposite corner and its
+/// also when a side went past the opposite one. A box turned over thus comes back with its corners
+/// crossed: who needs the top left one takes the smaller `x` and `y` of both. A label keeps the opposite corner and its
 /// proportions: its font size follows the side that grew most, from `least` to `most`, and
 /// `font` is only read for it.
 pub fn resized(a: Annotation, grip: Grip, dx: i64, dy: i64, font: [u8], least: i64, most: i64) -> Annotation fails { TextError } {
+    // Before anything that could turn a box or bring a size within the limits.
+    if dx == 0 && dy == 0 { return copy_of(a) }
     if grip == .From || grip == .To {
         return match a {
             .Arrow { line, width } => {
