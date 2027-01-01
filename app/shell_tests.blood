@@ -1647,3 +1647,123 @@ test "a key that never goes up does not keep a copied editor open" {
         assert d.editors.is_empty()
     }
 }
+
+priv fn a_mark() -> bitemark.core.Annotation {
+    let from = bitemark.core.Point { x: 10, y: 10 }
+    bitemark.core.Annotation.Arrow { line: bitemark.core.Line { from: from, to: bitemark.core.Point { x: 60, y: 40 } }, width: 7 }
+}
+
+/// An Escape on the editor `id`, and the turn that follows it.
+priv fn escape_in(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, id: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, ui.WindowHost, System } {
+    step(mut d, .Editor { id: id, msg: .Cancel })
+    spin(mut d, mut runner, 1)
+}
+
+/// Two editors on screen, each with a mark.
+priv fn two_marked(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, ui.WindowHost, System } fails { std.sys.IoError } {
+    spin(mut d, mut runner, 1)
+    open_capture(mut d, mut runner)?
+    open_capture(mut d, mut runner, "/tmp/bitemark-2.png")?
+    for i in 0..d.editors.len() {
+        d.editors[i].state.doc.add(a_mark())
+    }
+}
+
+test "Escape warns and then closes its editor, and not another one" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        escape_in(mut d, mut runner, 1)
+        assert ids(d) == [1, 2] && d.editors[0].state.status == .Unsaved && d.editors[1].state.status == .None
+        escape_in(mut d, mut runner, 1)
+        spin(mut d, mut runner, 1)
+        assert ids(d) == [2] && !runner.is_open(Win.Editor(1)) && runner.is_open(Win.Editor(2))
+        assert !d.editors[0].state.leaving
+    }
+}
+
+test "a held Escape does one step, also in the editor behind the one it closed" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        d.editors[0].state.picked = .Some(0)
+        std.sys.Fs.write("/key-down", [1u8])?
+        escape_in(mut d, mut runner, 1)
+        assert d.editors[0].state.picked.is_none() && d.escape_held
+        // The key repeats.
+        for _ in 0..20u64 {
+            step(mut d, .Tick)
+            escape_in(mut d, mut runner, 1)
+        }
+        assert ids(d) == [1, 2] && d.editors[0].state.status == .None && !d.editors[0].state.leaving
+        std.sys.Fs.remove("/key-down")?
+        spin(mut d, mut runner, 1)
+        assert !d.escape_held
+        escape_in(mut d, mut runner, 1)
+        assert d.editors[0].state.status == .Unsaved
+        std.sys.Fs.write("/key-down", [1u8])?
+        escape_in(mut d, mut runner, 1)
+        spin(mut d, mut runner, 1)
+        assert ids(d) == [2]
+        for _ in 0..5u64 {
+            escape_in(mut d, mut runner, 2)
+        }
+        assert ids(d) == [2] && d.editors[0].state.status == .None
+    }
+}
+
+test "Escape with a failed save not yet seen warns, tells the failure again, and later closes" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        fail_a_save(mut d, mut runner)?
+        d.editors[0].state.doc.add(a_mark())
+        escape_in(mut d, mut runner, 1)
+        assert d.editors[0].state.status == .Unsaved && d.editors[0].state.unseen
+        escape_in(mut d, mut runner, 1)
+        spin(mut d, mut runner, 1)
+        assert ids(d) == [1] && runner.is_open(Win.Editor(1))
+        assert d.editors[0].state.status == .SaveFailed && d.editors[0].state.age == 0 && !d.editors[0].state.leaving
+        read_notice(mut d)
+        escape_in(mut d, mut runner, 1)
+        assert ids(d) == [1] && d.editors[0].state.status == .Unsaved
+        step(mut d, .Editor { id: 1, msg: .Cancel })
+        assert d.editors.is_empty()
+        assert ends(mut d, mut runner)
+    }
+}
+
+test "Escape does the pending requests before it closes its editor" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)
+        open_capture(mut d, mut runner)?
+        step(mut d, .Editor { id: 1, msg: .Save })
+        step(mut d, .Editor { id: 1, msg: .Cancel })
+        assert ids(d) == [1] && d.closing == [1]
+        assert ends(mut d, mut runner)
+        assert std.sys.Fs.exists("/shots/Bitemark 1970-01-01 00.00.00.png")?
+    }
+}
+
+test "the Escape key reaches the editor through its window" {
+    provide { std.sys.MemFs } {
+        let d = new_desk()
+        add(mut d)
+        let w = app_scene(840.0, 532.0)
+        shown_editor(mut w, d)
+        to_editor(mut w, mut d, .Key { key: .Escape })
+        assert d.editors.is_empty() && d.escape_held
+    }
+}

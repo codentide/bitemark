@@ -64,7 +64,10 @@ pub fn perform(mut s: State, source: image.Image, font: [u8]) -> bool needs { st
             .Copy => copy(s, source, font),
             .Save => save(mut s, source, font),
         }
-        if status == .Copied { copied = true }
+        if status == .Copied {
+            copied = true
+            s.taken = true
+        }
         if status == .SaveFailed { failed = true }
         if status == .Copied && s.status == .Copied { copied_again(mut s) } else { notify(mut s, status) }
     }

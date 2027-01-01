@@ -804,19 +804,20 @@ test "a tool centers its icon and the active one has a line at the bottom of the
     state.icons = Vec.filled(12, ui.ImageId { raw: 5 })
     let w = scene()
     ready(mut w, state)
+    // Move is the first tool, at 96.
     let tool = bar_rect(mut w, "arrow")
-    assert tool == ui.Rect { x: 96.0, y: 12.0, w: 32.0, h: 28.0 }
+    assert tool == ui.Rect { x: 132.0, y: 12.0, w: 32.0, h: 28.0 }
     let arrow = ui.key("root").child("bar").child("arrow")
     let .Some(icon) = w.rect_of(arrow.child("pad").child("icon")) else {
         assert false
         return
     }
-    assert icon == ui.Rect { x: 104.0, y: 18.0, w: 16.0, h: 16.0 }
+    assert icon == ui.Rect { x: 140.0, y: 18.0, w: 16.0, h: 16.0 }
     let .Some(mark) = w.rect_of(arrow.child("mark").child("line")) else {
         assert false
         return
     }
-    assert mark == ui.Rect { x: 96.0, y: 48.0, w: 32.0, h: 3.0 }
+    assert mark == ui.Rect { x: 132.0, y: 48.0, w: 32.0, h: 3.0 }
     assert w.rect_of(ui.key("root").child("bar").child("frame").child("mark").child("line")).is_none()
 }
 
@@ -1517,8 +1518,8 @@ test "the texts of the bottom bar fit in the smallest window" {
         let text = strings(lang)
         let left = mono_w("99999 × 99999", FOOT_PT) + mono_w("10000%", FOOT_PT)
             + std.num.max(mono_w(text.saved, FOOT_PT), mono_w(text.not_saved, FOOT_PT))
-        let right = 2.0 * SHORTCUT_GAP
-        for (label, keys) in [(text.foot_undo.clone(), "⌘Z"), (text.foot_save.clone(), "⌘S"), (text.foot_copy.clone(), "⌘C")] {
+        let right = 3.0 * SHORTCUT_GAP
+        for (label, keys) in [(text.foot_delete.clone(), "⌫"), (text.foot_undo.clone(), "⌘Z"), (text.foot_save.clone(), "⌘S"), (text.foot_copy.clone(), "⌘C")] {
             right += mono_w(label, FOOT_PT) + KEY_GAP + mono_w(keys, FOOT_PT) + 2.0 * KEY_PAD
         }
         // Four gaps: between the three notes, and at both sides of the free space.
@@ -1588,5 +1589,862 @@ test "a save of what is already saved writes nothing and shows its notice again"
         send_msg(mut state, Msg.Save)
         perform(mut state, source(), [])
         assert std.sys.Fs.list("/shots")?.len() == 2
+    }
+}
+
+// The helpers below take points of the capture of `opened()`, whose corner is at 260, 172 of the window.
+
+priv fn down(mut w: ui.Scene<Msg>, mut s: State, x: f32, y: f32) {
+    send(mut w, mut s, .Down { x: 260.0 + x, y: 172.0 + y })
+}
+
+priv fn move_to(mut w: ui.Scene<Msg>, mut s: State, x: f32, y: f32) {
+    send(mut w, mut s, .Move { x: 260.0 + x, y: 172.0 + y })
+}
+
+priv fn up(mut w: ui.Scene<Msg>, mut s: State, x: f32, y: f32) {
+    send(mut w, mut s, .Up { x: 260.0 + x, y: 172.0 + y })
+}
+
+priv fn carry(mut w: ui.Scene<Msg>, mut s: State, x1: f32, y1: f32, x2: f32, y2: f32) {
+    down(mut w, mut s, x1, y1)
+    move_to(mut w, mut s, x2, y2)
+    up(mut w, mut s, x2, y2)
+}
+
+priv fn tap(mut w: ui.Scene<Msg>, mut s: State, x: f32, y: f32) {
+    down(mut w, mut s, x, y)
+    up(mut w, mut s, x, y)
+}
+
+/// Lets time pass, so that the next press is not the second one of a double click.
+priv fn wait(mut w: ui.Scene<Msg>, mut s: State, seconds: u64) {
+    send(mut w, mut s, .Tick { now_ns: seconds * 1_000_000_000 })
+}
+
+priv fn double_click(mut w: ui.Scene<Msg>, mut s: State, x: f32, y: f32) {
+    tap(mut w, mut s, x, y)
+    tap(mut w, mut s, x, y)
+    ready(mut w, s)
+    ready(mut w, s)
+}
+
+priv fn redo_key(mut w: ui.Scene<Msg>, mut s: State) {
+    send(mut w, mut s, .Key { key: ui.KeyIn.Char { ch: 'z' }, mods: ui.Mods { cmd: true, shift: true } })
+    ready(mut w, s)
+}
+
+priv fn frame_of(l: bitemark.core.Line, width: i64) -> bitemark.core.Annotation {
+    bitemark.core.Annotation.Frame { line: l, width: width }
+}
+
+priv fn label_of(s: State, x: i64, y: i64, content: str, px: i64, cut: u64) -> bitemark.core.Annotation fails { bitemark.core.TextError } {
+    let (w, h) = bitemark.core.text_size(s.font.bytes.view_of(), content, px)?
+    bitemark.core.Annotation.Text { at: bitemark.core.Point { x: x, y: y }, text: content.clone(), px: px, w: w, h: h, cut: cut }
+}
+
+priv fn place_of(a: bitemark.core.Annotation) -> (bitemark.core.Point, i64, i64, i64) {
+    match a {
+        .Text { at, px, w, h, .. } => (at, px, w, h),
+        .Arrow { .. } | .Frame { .. } => (bitemark.core.Point {}, 0, 0, 0),
+    }
+}
+
+/// An arrow, a box or a text, and a point on it.
+priv fn sample(s: State, kind: u64) -> (bitemark.core.Annotation, f32, f32) fails { bitemark.core.TextError } {
+    if kind == 0 { return (arrow_of(line(10, 10, 60, 40), 7), 35.0, 25.0) }
+    if kind == 1 { return (frame_of(line(20, 50, 100, 110), 4), 20.0, 80.0) }
+    (label_of(s, 30, 40, "abc", 28, 0)?, 50.0, 60.0)
+}
+
+test "each tool grabs its own marks, Move grabs all, and over the others a tool does what it did" {
+    provide { std.sys.Host } {
+        for tool in [Tool.Move, Tool.Arrow, Tool.Frame, Tool.Text] {
+            for kind in 0..3u64 {
+                let state = opened()
+                with_font(mut state)?
+                state.tool = tool
+                let (mark, x, y) = sample(state, kind)?
+                state.doc.add(move mark)
+                let (before, _, _) = sample(state, kind)?
+                let w = scene()
+                ready(mut w, state)
+                carry(mut w, mut state, x, y, x + 20.0, y + 15.0)
+                let own = tool == .Move || (tool == .Arrow && kind == 0) || (tool == .Frame && kind == 1) || (tool == .Text && kind == 2)
+                if own {
+                    assert state.doc.annotations.len() == 1 && state.picked == .Some(0)
+                    assert state.doc.annotations[0] == bitemark.core.moved(before, 20, 15)
+                    assert state.typing.is_none()
+                } else {
+                    assert state.doc.annotations[0] == before && state.picked.is_none()
+                    // The arrow and box tools draw over the mark, and the text tool writes.
+                    assert state.doc.annotations.len() == if tool == .Text { 1u64 } else { 2u64 }
+                    assert state.typing.is_some() == (tool == .Text)
+                }
+            }
+        }
+    }
+}
+
+test "inside a box a drag draws, and Move does nothing there" {
+    let state = opened()
+    state.tool = .Frame
+    state.doc.add(frame_of(line(20, 20, 120, 120), 4))
+    let w = scene()
+    ready(mut w, state)
+    carry(mut w, mut state, 50.0, 50.0, 90.0, 90.0)
+    assert state.doc.annotations.len() == 2
+    assert state.doc.annotations[1] == frame_of(line(50, 50, 90, 90), 4)
+    assert state.picked.is_none()
+    state.tool = .Move
+    state.picked = .Some(0)
+    wait(mut w, mut state, 1)
+    carry(mut w, mut state, 40.0, 60.0, 45.0, 100.0)
+    assert state.doc.annotations.len() == 2 && state.picked.is_none() && state.draft.is_none()
+}
+
+test "a moved arrow and its two ends change the document once each" {
+    let state = opened()
+    state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+    state.saved = true
+    state.taken = true
+    let w = scene()
+    ready(mut w, state)
+    down(mut w, mut state, 35.0, 25.0)
+    move_to(mut w, mut state, 50.0, 30.0)
+    move_to(mut w, mut state, 55.0, 40.0)
+    // The document waits for the release, and the draft comes from the press, not the last step.
+    assert state.doc.annotations[0] == arrow_of(line(10, 10, 60, 40), 7)
+    assert state.draft == .Some(arrow_of(line(30, 25, 80, 55), 7))
+    up(mut w, mut state, 55.0, 40.0)
+    assert state.doc.annotations[0] == arrow_of(line(30, 25, 80, 55), 7)
+    assert !state.saved && !state.taken && state.draft.is_none() && state.held.is_none()
+    command_z(mut w, mut state)
+    assert state.doc.annotations[0] == arrow_of(line(10, 10, 60, 40), 7)
+    assert state.picked.is_none()
+    redo_key(mut w, mut state)
+    assert state.doc.annotations[0] == arrow_of(line(30, 25, 80, 55), 7)
+    command_z(mut w, mut state)
+
+    // The grips are 9.5 past each end, in line with the arrow.
+    wait(mut w, mut state, 1)
+    tap(mut w, mut state, 35.0, 25.0)
+    carry(mut w, mut state, 68.0, 45.0, 78.0, 50.0)
+    assert state.doc.annotations.len() == 1
+    assert state.doc.annotations[0] == arrow_of(line(10, 10, 70, 45), 7)
+    command_z(mut w, mut state)
+    assert state.doc.annotations[0] == arrow_of(line(10, 10, 60, 40), 7)
+    wait(mut w, mut state, 2)
+    tap(mut w, mut state, 35.0, 25.0)
+    carry(mut w, mut state, 2.0, 5.0, -3.0, 8.0)
+    assert state.doc.annotations[0] == arrow_of(line(5, 13, 60, 40), 7)
+}
+
+test "a box moves, resizes and turns over, each with one undo" {
+    let state = opened()
+    state.tool = .Frame
+    state.doc.add(frame_of(line(20, 50, 100, 110), 4))
+    let w = scene()
+    ready(mut w, state)
+    carry(mut w, mut state, 20.0, 80.0, 30.0, 60.0)
+    assert state.doc.annotations[0] == frame_of(line(30, 30, 110, 90), 4)
+    command_z(mut w, mut state)
+    assert state.doc.annotations[0] == frame_of(line(20, 50, 100, 110), 4)
+    wait(mut w, mut state, 1)
+    tap(mut w, mut state, 20.0, 80.0)
+    carry(mut w, mut state, 100.0, 110.0, 115.0, 120.0)
+    assert state.doc.annotations[0] == frame_of(line(20, 50, 115, 120), 4)
+    command_z(mut w, mut state)
+    // The top left corner goes past the opposite one.
+    wait(mut w, mut state, 2)
+    tap(mut w, mut state, 20.0, 80.0)
+    carry(mut w, mut state, 20.0, 50.0, 120.0, 130.0)
+    assert state.doc.annotations[0] == frame_of(line(120, 130, 100, 110), 4)
+    command_z(mut w, mut state)
+    assert state.doc.annotations.len() == 1
+    assert state.doc.annotations[0] == frame_of(line(20, 50, 100, 110), 4)
+}
+
+test "a box drawn backwards has its grips at the corners that are on screen" {
+    let state = opened()
+    state.tool = .Frame
+    state.doc.add(frame_of(line(100, 110, 20, 50), 4))
+    state.picked = .Some(0)
+    let grabs = grips(state, state.doc.annotations[0])
+    assert grabs.len() == 4
+    let (first, corner) = grabs[0]
+    assert first == .TopLeft && corner.x == 280.0 && corner.y == 170.0
+    let w = scene()
+    ready(mut w, state)
+    carry(mut w, mut state, 20.0, 50.0, 10.0, 40.0)
+    assert state.doc.annotations[0] == frame_of(line(10, 40, 100, 110), 4)
+}
+
+test "a resize that leaves a mark too short to draw keeps it as it was" {
+    for kind in 0..2u64 {
+        let state = opened()
+        state.tool = .Move
+        let mark = if kind == 0 { arrow_of(line(10, 10, 60, 40), 7) } else { frame_of(line(10, 10, 60, 40), 4) }
+        state.doc.add(move mark)
+        state.picked = .Some(0)
+        state.saved = true
+        let w = scene()
+        ready(mut w, state)
+        // The far end, or corner, ends 2 points from the other one.
+        if kind == 0 {
+            carry(mut w, mut state, 68.0, 45.0, 20.0, 16.0)
+        } else {
+            carry(mut w, mut state, 60.0, 40.0, 12.0, 11.0)
+        }
+        assert state.saved && state.draft.is_none()
+        command_z(mut w, mut state)
+        // Only the add was there to undo.
+        assert state.doc.annotations.is_empty()
+    }
+}
+
+test "a text moves and grows from a corner, each with one undo" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        let (_, _, wide, high) = place_of(label_of(state, 30, 40, "abc", 28, 0)?)
+        state.doc.add(label_of(state, 30, 40, "abc", 28, 0)?)
+        let w = scene()
+        ready(mut w, state)
+        carry(mut w, mut state, 50.0, 60.0, 60.0, 65.0)
+        assert state.typing.is_none()
+        assert state.doc.annotations[0] == label_of(state, 40, 45, "abc", 28, 0)?
+        command_z(mut w, mut state)
+        assert state.doc.annotations[0] == label_of(state, 30, 40, "abc", 28, 0)?
+
+        wait(mut w, mut state, 1)
+        tap(mut w, mut state, 50.0, 60.0)
+        let right = 30.0 + wide.to_f32()
+        let bottom = 40.0 + high.to_f32()
+        carry(mut w, mut state, right, bottom, right + wide.to_f32(), bottom + high.to_f32())
+        assert state.doc.annotations[0] == label_of(state, 30, 40, "abc", 56, 0)?
+        command_z(mut w, mut state)
+        assert state.doc.annotations[0] == label_of(state, 30, 40, "abc", 28, 0)?
+
+        // From the top left corner, the bottom right one stays.
+        wait(mut w, mut state, 2)
+        tap(mut w, mut state, 50.0, 60.0)
+        carry(mut w, mut state, 30.0, 40.0, 30.0 - wide.to_f32(), 40.0 - high.to_f32())
+        let (at, px, new_w, new_h) = place_of(state.doc.annotations[0])
+        assert px == 56 && at.x + new_w == 30 + wide && at.y + new_h == 40 + high
+        command_z(mut w, mut state)
+        assert state.doc.annotations[0] == label_of(state, 30, 40, "abc", 28, 0)?
+        assert state.doc.annotations.len() == 1
+    }
+}
+
+test "a press on a mark without moving only selects it" {
+    let state = opened()
+    state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+    state.saved = true
+    state.taken = true
+    state.status = .Saved
+    let w = scene()
+    ready(mut w, state)
+    tap(mut w, mut state, 35.0, 25.0)
+    assert state.picked == .Some(0) && state.held.is_none()
+    wait(mut w, mut state, 1)
+    down(mut w, mut state, 35.0, 25.0)
+    move_to(mut w, mut state, 37.0, 25.0)
+    assert state.draft.is_none()
+    up(mut w, mut state, 37.0, 25.0)
+    assert state.doc.annotations[0] == arrow_of(line(10, 10, 60, 40), 7)
+    assert state.saved && state.taken && state.status == .Saved
+    command_z(mut w, mut state)
+    assert state.doc.annotations.is_empty()
+}
+
+test "a cancelled drag of a mark puts it back" {
+    let state = opened()
+    state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+    state.saved = true
+    let w = scene()
+    ready(mut w, state)
+    down(mut w, mut state, 35.0, 25.0)
+    move_to(mut w, mut state, 55.0, 40.0)
+    assert state.draft.is_some()
+    send(mut w, mut state, .Cancel)
+    assert state.draft.is_none() && state.held.is_none() && state.picked == .Some(0)
+    assert state.saved && state.doc.annotations[0] == arrow_of(line(10, 10, 60, 40), 7)
+}
+
+test "while a mark is held, Undo, Redo, Delete and Escape do nothing" {
+    let state = opened()
+    state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+    state.doc.add(frame_of(line(20, 50, 100, 110), 4))
+    assert state.doc.undo()
+    let w = scene()
+    ready(mut w, state)
+    down(mut w, mut state, 35.0, 25.0)
+    move_to(mut w, mut state, 55.0, 40.0)
+    command_z(mut w, mut state)
+    redo_key(mut w, mut state)
+    press(mut w, mut state, .Backspace)
+    press(mut w, mut state, .Delete)
+    press(mut w, mut state, .Escape)
+    send_msg(mut state, Msg.Undo)
+    send_msg(mut state, Msg.Redo)
+    send_msg(mut state, Msg.Delete)
+    assert state.doc.annotations.len() == 1 && state.doc.can_redo()
+    assert state.picked == .Some(0) && state.held.is_some() && state.status == .None && !state.leaving
+    up(mut w, mut state, 55.0, 40.0)
+    assert state.doc.annotations[0] == arrow_of(line(30, 25, 80, 55), 7)
+}
+
+test "a moved text stays in the mat, and the left and top edges win" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Move
+        state.doc.add(label_of(state, 30, 40, "abc", 28, 0)?)
+        let (_, _, wide, high) = place_of(state.doc.annotations[0])
+        let w = scene()
+        ready(mut w, state)
+        // The mat is from -260, -120 to 420, 256 of the capture.
+        carry(mut w, mut state, 50.0, 60.0, -400.0, -400.0)
+        let (low, _, _, _) = place_of(state.doc.annotations[0])
+        assert low == bitemark.core.Point { x: -260, y: -119 }
+        wait(mut w, mut state, 1)
+        carry(mut w, mut state, -250.0, -110.0, 700.0, 700.0)
+        let (high_corner, _, _, _) = place_of(state.doc.annotations[0])
+        assert high_corner == bitemark.core.Point { x: 420 - wide, y: 256 - high }
+    }
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Move
+        let long = "a label that is much wider than the mat of this window, by far"
+        state.doc.add(label_of(state, 0, 0, long, 28, 0)?)
+        let (_, _, wide, _) = place_of(state.doc.annotations[0])
+        assert wide > 680
+        let w = scene()
+        ready(mut w, state)
+        carry(mut w, mut state, 50.0, 20.0, 60.0, 30.0)
+        let (at, _, _, _) = place_of(state.doc.annotations[0])
+        assert at == bitemark.core.Point { x: -260, y: 10 }
+    }
+}
+
+test "a resize that would leave the mat keeps the last size that did not" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Move
+        state.doc.add(label_of(state, 300, 40, "abc", 28, 0)?)
+        state.picked = .Some(0)
+        let (_, _, wide, high) = place_of(state.doc.annotations[0])
+        let w = scene()
+        ready(mut w, state)
+        let right = 300.0 + wide.to_f32()
+        let bottom = 40.0 + high.to_f32()
+        down(mut w, mut state, right, bottom)
+        move_to(mut w, mut state, right + 8.0, bottom + 5.0)
+        let .Some(kept) = state.draft else { assert false; return }
+        let (_, size, kept_w, _) = place_of(kept)
+        assert size > 28 && 300 + kept_w <= 420
+        move_to(mut w, mut state, 419.0, 250.0)
+        up(mut w, mut state, 419.0, 250.0)
+        let (_, px, _, _) = place_of(state.doc.annotations[0])
+        assert px == size
+    }
+}
+
+test "a text grows to 96 points and shrinks to 10, also at the top of the mat" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Move
+        state.doc.add(label_of(state, -200, -119, "a", 28, 0)?)
+        state.picked = .Some(0)
+        let (_, _, wide, high) = place_of(state.doc.annotations[0])
+        let w = scene()
+        ready(mut w, state)
+        carry(mut w, mut state, -200.0 + wide.to_f32(), -119.0 + high.to_f32(), 100.0, 250.0)
+        let (at, px, big_w, big_h) = place_of(state.doc.annotations[0])
+        assert px == 96 && at == bitemark.core.Point { x: -200, y: -119 }
+        wait(mut w, mut state, 1)
+        carry(mut w, mut state, -200.0 + big_w.to_f32(), -119.0 + big_h.to_f32(), -230.0, -119.0)
+        let (_, least, _, _) = place_of(state.doc.annotations[0])
+        assert least == 10
+    }
+}
+
+test "a dragged text is shown stretched until the release" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Move
+        state.doc.add(label_of(state, 30, 40, "abc", 28, 0)?)
+        state.picked = .Some(0)
+        let (_, _, wide, high) = place_of(state.doc.annotations[0])
+        let _ = matched(mut state, 7)
+        let w = scene()
+        ready(mut w, state)
+        down(mut w, mut state, 30.0 + wide.to_f32(), 40.0 + high.to_f32())
+        move_to(mut w, mut state, 30.0 + 2.0 * wide.to_f32(), 40.0 + 2.0 * high.to_f32())
+        let .Some(shown) = image_rect(mut w, state, "ink0") else { assert false; return }
+        let (_, _, new_w, new_h) = place_of(label_of(state, 30, 40, "abc", 56, 0)?)
+        assert shown == ui.Rect { x: 290.0, y: 212.0, w: new_w.to_f32(), h: new_h.to_f32() }
+        up(mut w, mut state, 30.0 + 2.0 * wide.to_f32(), 40.0 + 2.0 * high.to_f32())
+        // The old image is not shown for the new size.
+        assert image_rect(mut w, state, "ink0").is_none()
+    }
+}
+
+test "the canvas counts a dragged mark once, where it is now" {
+    let state = opened()
+    state.tool = .Move
+    state.doc.add(arrow_of(line(-100, 36, -20, 36), 7))
+    let w = scene()
+    ready(mut w, state)
+    assert live_canvas(state).x < -100
+    down(mut w, mut state, -60.0, 36.0)
+    move_to(mut w, mut state, 80.0, 36.0)
+    assert live_canvas(state) == bitemark.core.Rect { w: 160, h: 136 }
+}
+
+test "a double click on a text reopens it, and its new words are one change" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        state.doc.add(label_of(state, 30, 40, "abc", 28, 1)?)
+        state.saved = true
+        let _ = matched(mut state, 7)
+        let w = scene()
+        ready(mut w, state)
+        double_click(mut w, mut state, 50.0, 60.0)
+        assert typing_of(state) == "abc" && origin_of(state) == bitemark.core.Point { x: 30, y: 40 }
+        assert state.picked == .Some(0) && state.held.is_none() && state.saved
+        assert w.focused() == draft_path(ui.key("root"))
+        // It is in its field, and not painted under it.
+        assert image_rect(mut w, state, "ink0").is_none()
+        assert selection(state).is_empty()
+        write(mut w, mut state, "d")
+        assert typing_of(state) == "abcd"
+        press(mut w, mut state, .Enter)
+        assert state.typing.is_none() && state.picked == .Some(0) && !state.saved
+        assert state.doc.annotations.len() == 1
+        assert state.doc.annotations[0] == label_of(state, 30, 40, "abcd", 28, 1)?
+        command_z(mut w, mut state)
+        assert state.doc.annotations[0] == label_of(state, 30, 40, "abc", 28, 1)?
+        command_z(mut w, mut state)
+        assert state.doc.annotations.is_empty()
+    }
+}
+
+test "a reopened text with the same words or cancelled stays, and a blank one is removed" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Move
+        state.doc.add(label_of(state, 30, 40, "abc", 28, 0)?)
+        state.saved = true
+        let w = scene()
+        ready(mut w, state)
+        double_click(mut w, mut state, 50.0, 60.0)
+        press(mut w, mut state, .Enter)
+        assert state.typing.is_none() && state.picked == .Some(0) && state.saved
+
+        wait(mut w, mut state, 1)
+        double_click(mut w, mut state, 50.0, 60.0)
+        write(mut w, mut state, "zz")
+        press(mut w, mut state, .Escape)
+        assert state.typing.is_none() && state.picked == .Some(0) && state.saved
+        assert state.doc.annotations[0] == label_of(state, 30, 40, "abc", 28, 0)?
+
+        wait(mut w, mut state, 2)
+        double_click(mut w, mut state, 50.0, 60.0)
+        command(mut w, mut state, ui.KeyIn.Char { ch: 'a' })
+        press(mut w, mut state, .Backspace)
+        assert typing_of(state) == "" && state.doc.annotations.len() == 1
+        press(mut w, mut state, .Enter)
+        assert state.doc.annotations.is_empty() && state.picked.is_none() && !state.saved
+        command_z(mut w, mut state)
+        assert state.doc.annotations[0] == label_of(state, 30, 40, "abc", 28, 0)?
+        command_z(mut w, mut state)
+        assert state.doc.annotations.is_empty()
+    }
+}
+
+test "a double click reopens only a text that the tool can grab" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.doc.add(label_of(state, 30, 40, "abc", 28, 0)?)
+        let w = scene()
+        ready(mut w, state)
+        double_click(mut w, mut state, 50.0, 60.0)
+        assert state.typing.is_none() && state.doc.annotations.len() == 1
+        state.tool = .Move
+        state.doc.add(arrow_of(line(10, 100, 60, 100), 7))
+        wait(mut w, mut state, 1)
+        double_click(mut w, mut state, 35.0, 100.0)
+        assert state.typing.is_none() && state.picked == .Some(1)
+    }
+}
+
+test "a resized text is corrected in a field of its size, over the same place" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Move
+        state.doc.add(label_of(state, 30, 40, "abc", 56, 2)?)
+        let w = scene()
+        ready(mut w, state)
+        double_click(mut w, mut state, 50.0, 60.0)
+        let field = field_rect(mut w, state)
+        assert field.h == 2.0 * FIELD_H
+        assert field.x == 260.0 + 30.0 + bitemark.core.text_margin(56).to_f32()
+        assert field.y == 172.0 + 40.0 + 2.0 * FIELD_DY
+        assert field_style(state.faces, 56.0).font.size_pt == 56.0
+        // The label keeps its cut, whatever the next one would be.
+        let (_, _, wide, high) = place_of(state.doc.annotations[0])
+        let outline = bitemark.core.label_outline(wide, high, 2)
+        assert close_to(corners_of(state)[0].x, 290.0 + outline[0].x.to_f32())
+        assert close_to(corners_of(state)[0].y, 160.0 + outline[0].y.to_f32())
+        write(mut w, mut state, "d")
+        press(mut w, mut state, .Enter)
+        assert state.doc.annotations[0] == label_of(state, 30, 40, "abcd", 56, 2)?
+        command_z(mut w, mut state)
+        assert state.doc.annotations[0] == label_of(state, 30, 40, "abc", 56, 2)?
+    }
+}
+
+test "the label of a resized text is in the same place on screen and in the export" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Move
+        state.doc.add(label_of(state, 10, 20, "a", 28, 0)?)
+        state.picked = .Some(0)
+        let (_, _, wide, high) = place_of(state.doc.annotations[0])
+        let w = scene()
+        ready(mut w, state)
+        carry(mut w, mut state, 10.0 + wide.to_f32(), 20.0 + high.to_f32(), 10.0 + 2.0 * wide.to_f32(), 20.0 + 2.0 * high.to_f32())
+        let (at, px, new_w, new_h) = place_of(state.doc.annotations[0])
+        assert px == 56
+        let _ = matched(mut state, 7)
+        let .Some(shown) = image_rect(mut w, state, "ink0") else { assert false; return }
+        assert shown == ui.Rect { x: 270.0, y: 192.0, w: new_w.to_f32(), h: new_h.to_f32() }
+        let capture = image.Image { w: 160, h: 136, pixels: Vec.filled(160 * 136 * 4, 255) }
+        let out = bitemark.core.render(capture, state.doc, state.font.bytes.view_of())?
+        assert out.w == 160 && out.h == 136
+        // What is not the white of the capture is the label.
+        let left: i64 = 160
+        let right: i64 = 0
+        let low: i64 = 0
+        for y in 0..136u64 {
+            for x in 0..160u64 {
+                if out.pixels[(y * 160 + x) * 4 + 1] == 255 { continue }
+                left = std.num.min(left, x.to_i64())
+                right = std.num.max(right, x.to_i64() + 1)
+                low = std.num.max(low, y.to_i64() + 1)
+            }
+        }
+        assert left == at.x && right == at.x + new_w && low == at.y + new_h
+    }
+}
+
+test "Delete and forward delete remove the selected mark, and Redo does it again" {
+    let state = opened()
+    state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+    state.saved = true
+    state.taken = true
+    let w = scene()
+    ready(mut w, state)
+    press(mut w, mut state, .Backspace)
+    assert state.doc.annotations.len() == 1 && state.saved
+    for key in [ui.KeyIn.Backspace, ui.KeyIn.Delete] {
+        state.picked = .Some(0)
+        press(mut w, mut state, key)
+        assert state.doc.annotations.is_empty() && state.picked.is_none()
+        assert !state.saved && !state.taken
+        command_z(mut w, mut state)
+        assert state.doc.annotations.len() == 1
+    }
+    click(mut w, mut state, "redo")
+    assert state.doc.annotations.is_empty() && !state.doc.can_redo()
+    // A selection that is past the list is not used.
+    state.picked = .Some(3)
+    press(mut w, mut state, .Backspace)
+    assert selection(state).is_empty()
+    command_z(mut w, mut state)
+    assert state.doc.annotations.len() == 1
+}
+
+test "the Redo button does nothing while writing" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+        assert state.doc.undo()
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 208.0)
+        write(mut w, mut state, "abc")
+        click(mut w, mut state, "redo")
+        assert typing_of(state) == "abc" && state.doc.annotations.is_empty() && state.doc.can_redo()
+    }
+}
+
+test "the Move button picks its tool, and a tool that cannot grab the mark lets go of it" {
+    let state = opened()
+    assert state.tool == .Arrow
+    state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+    let w = scene()
+    ready(mut w, state)
+    click(mut w, mut state, "move")
+    assert state.tool == .Move
+    state.picked = .Some(0)
+    click(mut w, mut state, "arrow")
+    assert state.picked == .Some(0)
+    click(mut w, mut state, "move")
+    assert state.picked == .Some(0)
+    click(mut w, mut state, "frame")
+    assert state.picked.is_none()
+}
+
+test "each press of Escape does one step, and warns before marks would be lost" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+        state.picked = .Some(0)
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 308.0)
+        write(mut w, mut state, "abc")
+        press(mut w, mut state, .Escape)
+        assert state.typing.is_none() && state.status == .None && !state.leaving
+        state.picked = .Some(0)
+        press(mut w, mut state, .Escape)
+        assert state.picked.is_none() && state.status == .None && !state.leaving
+        press(mut w, mut state, .Escape)
+        assert state.status == .Unsaved && !state.leaving
+        assert toast_rect(mut w, state).is_some()
+        press(mut w, mut state, .Escape)
+        assert state.leaving
+    }
+}
+
+test "Escape closes at once when no mark would be lost" {
+    let state = opened()
+    let w = scene()
+    ready(mut w, state)
+    press(mut w, mut state, .Escape)
+    assert state.leaving && state.status == .None
+    state.leaving = false
+    state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+    for kind in 0..2u64 {
+        state.saved = kind == 0
+        state.taken = kind == 1
+        press(mut w, mut state, .Escape)
+        assert state.leaving && state.status == .None
+        state.leaving = false
+    }
+    // A change of the marks takes both away.
+    state.picked = .Some(0)
+    carry(mut w, mut state, 35.0, 25.0, 55.0, 40.0)
+    assert !state.saved && !state.taken
+    press(mut w, mut state, .Escape)
+    press(mut w, mut state, .Escape)
+    assert !state.leaving && state.status == .Unsaved
+}
+
+test "a copy that went well counts the marks as taken until they change" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+        let state = pending(.Copy)
+        perform(mut state, source(), [])
+        assert state.taken
+        send_msg(mut state, Msg.Cancel)
+        assert state.leaving
+        send_msg(mut state, Msg.Undo)
+        assert !state.taken
+        let other = pending(.Copy)
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "pasteboard busy" }))
+        perform(mut other, source(), [])
+        assert !other.taken
+    }
+}
+
+/// Escape warns, and then `msg` takes the warning away.
+priv fn warned_then(mut s: State, move msg: Msg) {
+    send_msg(mut s, Msg.Cancel)
+    assert s.status == .Unsaved && !s.leaving
+    send_msg(mut s, move msg)
+    assert s.status == .None
+}
+
+test "the warning of Escape goes with any other action and after its time" {
+    let state = opened()
+    state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+    send_msg(mut state, Msg.Cancel)
+    for _ in 0..65u64 {
+        send_msg(mut state, Msg.Tick)
+    }
+    send_msg(mut state, Msg.Over(true))
+    assert state.status == .Unsaved
+    send_msg(mut state, Msg.Tick)
+    assert state.status == .None
+    warned_then(mut state, Msg.Pick(.Move))
+    warned_then(mut state, Msg.Delete)
+    warned_then(mut state, Msg.Redo)
+    warned_then(mut state, Msg.Copy)
+    warned_then(mut state, Msg.Drag { kind: .Start, from: bitemark.core.Point {}, to: bitemark.core.Point {} })
+}
+
+test "the warning of Escape has its words" {
+    assert strings(.En).unsaved_tag == "NOT SAVED" && strings(.Es).unsaved_tag == "SIN GUARDAR"
+    assert strings(.En).escape_again == "Escape again closes and loses your marks"
+    assert strings(.Es).escape_again == "Escape otra vez cierra y pierde las marcas"
+    assert strings(.En).grab == "Move" && strings(.Es).grab == "Mover"
+    assert strings(.En).redo == "Redo" && strings(.Es).redo == "Rehacer"
+    assert strings(.En).foot_delete == "delete" && strings(.Es).foot_delete == "borrar"
+}
+
+test "the selection has a grip past each end of an arrow, and goes away while writing" {
+    let state = opened()
+    state.doc.add(arrow_of(line(10, 36, 60, 36), 7))
+    assert selection(state).is_empty()
+    state.picked = .Some(0)
+    let parts = selection(state)
+    // A border and a white square for each grip, centered at 260.5 and 329.5.
+    assert parts.len() == 4
+    assert parts[0].rect == ui.Rect { x: 255.0, y: 151.0, w: 11.0, h: 11.0 } && parts[0].ink == bitemark.core.INK
+    assert parts[1].rect == ui.Rect { x: 256.0, y: 152.0, w: 9.0, h: 9.0 } && parts[1].ink == TEXT
+    assert parts[3].rect == ui.Rect { x: 325.0, y: 152.0, w: 9.0, h: 9.0 }
+}
+
+test "the line around a text as wide as the mat loses no triangle" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.doc.add(label_of(state, -260, 0, "a label as wide as the whole mat, or more", 28, 0)?)
+        let (_, _, wide, _) = place_of(state.doc.annotations[0])
+        assert wide >= 680
+        state.picked = .Some(0)
+        let parts = selection(state)
+        assert parts.len() > SWATCHES
+        let painted: u64 = 0
+        for k in 0..(parts.len() + SWATCHES - 1) / SWATCHES {
+            let c = ui.canvas.Ctx.new(ui.Rect { x: 0.0, y: 0.0, w: 680.0, h: 376.0 }, 0)
+            swatches(mut c, parts, k * SWATCHES)
+            assert c.dropped() == 0
+            painted += c.tri_len()
+        }
+        assert painted == 2 * parts.len()
+        let w = scene()
+        ready(mut w, state)
+        assert w.rect_of(ui.key("root").child("mat").child("chrome1")).is_some()
+    }
+}
+
+test "the pointer says when a press would grab, and is the default one while writing" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        state.doc.add(label_of(state, 30, 40, "abc", 28, 0)?)
+        let w = scene()
+        ready(mut w, state)
+        move_to(mut w, mut state, 50.0, 60.0)
+        assert state.over
+        move_to(mut w, mut state, 55.0, 62.0)
+        assert state.over
+        move_to(mut w, mut state, -100.0, -50.0)
+        assert !state.over
+        move_to(mut w, mut state, 50.0, 60.0)
+        // Out of the mat, over the bar.
+        move_to(mut w, mut state, 0.0, -150.0)
+        assert !state.over
+        write_at(mut w, mut state, 300.0, 308.0)
+        move_to(mut w, mut state, 50.0, 60.0)
+        assert !state.over
+    }
+}
+
+test "two texts written on the screen take the cuts 0 and 1" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 208.0)
+        write(mut w, mut state, "one")
+        press(mut w, mut state, .Enter)
+        write_at(mut w, mut state, 300.0, 308.0)
+        write(mut w, mut state, "two")
+        press(mut w, mut state, .Enter)
+        assert state.doc.annotations.len() == 2
+        assert state.doc.annotations[0] is .Text { cut: 0, .. }
+        assert state.doc.annotations[1] is .Text { cut: 1, .. }
+    }
+}
+
+test "previews of two texts with the same words are all made again when the first goes" {
+    let state = opened()
+    state.doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point {}, text: "same", px: 28, w: 80, h: 46, cut: 0 })
+    state.doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point { y: 60 }, text: "same", px: 28, w: 80, h: 46, cut: 1 })
+    let _ = matched(mut state, 7)
+    assert state.doc.remove(0)
+    let stale = match_previews(state)
+    assert stale.keep == 0 && stale.release.len() == 2 && stale.fresh.len() == 1
+}
+
+test "the Undo button is off in a new document, and on after a removal that empties the list" {
+    let state = opened()
+    // Only the image of Undo when it is off: its icon is there only while it looks so.
+    let icons: Vec<ui.ImageId> = Vec.filled(18, ui.ImageId { raw: 0 })
+    icons[icon_slot(.Undo, .Off)] = ui.ImageId { raw: 5 }
+    state.icons = move icons
+    let icon = ui.key("root").child("bar").child("undo").child("pad").child("icon")
+    let w = scene()
+    ready(mut w, state)
+    assert w.rect_of(icon).is_some()
+    state.doc.annotations.push(arrow_of(line(10, 10, 60, 40), 7))
+    state.picked = .Some(0)
+    press(mut w, mut state, .Backspace)
+    w.invalidate()
+    ready(mut w, state)
+    assert state.doc.annotations.is_empty() && w.rect_of(icon).is_none()
+}
+
+test "the Redo button looks off until there is something to do again" {
+    let state = opened()
+    let icons: Vec<ui.ImageId> = Vec.filled(18, ui.ImageId { raw: 0 })
+    icons[icon_slot(.Redo, .Off)] = ui.ImageId { raw: 5 }
+    state.icons = move icons
+    let icon = ui.key("root").child("bar").child("redo").child("pad").child("icon")
+    state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+    let w = scene()
+    ready(mut w, state)
+    assert w.rect_of(icon).is_some()
+    command_z(mut w, mut state)
+    w.invalidate()
+    ready(mut w, state)
+    assert w.rect_of(icon).is_none()
+}
+
+test "the icons of Move and Redo are drawn" {
+    for icon in [Icon.Move, Icon.Redo] {
+        let .Some(pixels) = icon_pixels(icon, 32, TEXT) else {
+            assert false
+            return
+        }
+        let solid: u64 = 0
+        for i in 0..32 * 32 {
+            if pixels[i * 4 + 3] == 255 { solid += 1 }
+        }
+        assert pixels[3] == 0 && solid > 0
     }
 }

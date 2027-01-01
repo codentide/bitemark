@@ -1,9 +1,10 @@
 namespace bitemark.app
 
-@derive(Copy, Eq) pub enum Tool { Arrow, Frame, Text }
+@derive(Copy, Eq) pub enum Tool { Move, Arrow, Frame, Text }
 
 /// `from` and `to` are where the drag started and where the pointer is, in image pixels.
-/// `Place` is a release of the text tool, in points of the mat.
+/// `Place` is a release of the text tool, in points of the mat. `Reopen` is a double click on a
+/// text, in image pixels, and `Over` says whether a press where the pointer is would grab a mark.
 @derive(Eq) pub enum Msg {
     Place { x: f32, y: f32 },
     Typed(str),
@@ -12,6 +13,10 @@ namespace bitemark.app
     Drag { kind: ui.DragKind, from: bitemark.core.Point, to: bitemark.core.Point },
     Pick(Tool),
     Undo,
+    Redo,
+    Delete,
+    Reopen(bitemark.core.Point),
+    Over(bool),
     Copy,
     Save,
     Tick,
@@ -20,10 +25,26 @@ namespace bitemark.app
 /// What the user asked for and the run loop has not done yet.
 @derive(Copy, Eq) pub enum Request { Copy, Save }
 
-@derive(Copy, Eq) pub enum Status { None, Copied, Saved, CopyFailed, SaveFailed, MissingGlyph }
+@derive(Copy, Eq) pub enum Status { None, Copied, Saved, CopyFailed, SaveFailed, MissingGlyph, Unsaved }
 
-/// The text being written: `at`, `w` and `h` as in `Annotation.Text`.
-pub struct Typing { pub at: bitemark.core.Point, pub text: str, pub w: i64, pub h: i64 }
+/// The text being written: `at`, `w`, `h`, `px` and `cut` as in `Annotation.Text`. `index` is the
+/// place in the document of the text being corrected, and none for a new one.
+pub struct Typing {
+    pub at: bitemark.core.Point,
+    pub text: str,
+    pub w: i64,
+    pub h: i64,
+    pub px: i64,
+    pub cut: u64,
+    pub index: Option<u64>,
+}
+
+/// The drag of a mark that already exists: the grip it is held by, or none to move it, and whether
+/// the pointer went far enough for the mark to follow it.
+@derive(Copy) pub struct Held { pub grip: Option<bitemark.core.Grip>, pub moving: bool }
+
+/// A filled rect of the selection, in points of the mat.
+@derive(Copy) priv struct Swatch { rect: ui.Rect, ink: bitemark.core.Rgb }
 
 /// The image that shows the text of one annotation, with the label that `cut` chooses. Empty for
 /// one that is not a text.
@@ -65,6 +86,16 @@ pub struct State {
     pub font: bitemark.platform.Font = bitemark.platform.Font {},
     pub faces: Faces = Faces {},
     pub typing: Option<Typing> = .None,
+    /// The selected mark, by its place in the document.
+    pub picked: Option<u64> = .None,
+    /// The drag of the selected mark. Its new shape is in `draft` meanwhile.
+    pub held: Option<Held> = .None,
+    /// Whether a press where the pointer is would grab a mark.
+    pub over: bool = false,
+    /// Whether the marks as they are were copied.
+    pub taken: bool = false,
+    /// Escape asked to close the editor.
+    pub leaving: bool = false,
     pub previews: Vec<Preview> = [],
     /// Whether the marks of the document are in a file.
     pub saved: bool = false,
@@ -97,6 +128,23 @@ const TILE: u64 = 512
 /// How far the pointer must move, in window points, before a press counts as a drag.
 /// Below it the direction is mostly hand jitter, and the arrow head would spin.
 const MIN_DRAG: f32 = 8.0
+
+/// How far the pointer must move, in window points, before a held mark follows it.
+const MIN_MOVE: f32 = 3.0
+/// How close to a mark, or to the center of a grip, a press grabs it, in window points.
+const TOUCH_REACH: f32 = 6.0
+const GRIP_REACH: f32 = 11.0
+/// The side of a grip, and how far past an end of an arrow its center is.
+const GRIP_SIDE: f32 = 9.0
+const GRIP_PAST: f32 = 9.5
+/// The dashes of the line around a selected text, and the distance from one to the next.
+const DASH: f32 = 4.0
+const DASH_STEP: f32 = 8.0
+/// The sizes that a resized text can take, in window points.
+const MIN_TEXT_PT: f32 = 10.0
+const MAX_TEXT_PT: f32 = 96.0
+/// The rects that one canvas holds, two triangles each. It drops the rest in silence.
+const SWATCHES: u64 = ui.canvas.CTX_TRIS / 2
 
 /// How often a status gets older. The jaws move one step each time.
 const TICK_MS: i64 = 60
@@ -137,7 +185,7 @@ priv fn shape(s: State, line: bitemark.core.Line) -> Option<bitemark.core.Annota
     match s.tool {
         .Arrow => .Some(bitemark.core.Annotation.Arrow { line: line, width: width }),
         .Frame => .Some(bitemark.core.Annotation.Frame { line: line, width: width }),
-        .Text => .None,
+        .Move | .Text => .None,
     }
 }
 
@@ -181,12 +229,16 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { pad: ui.Insets {}, bg: .Some(color(BACKGROUND)) })
     v.col("root", ui.Box { w: .Fixed { pt: s.win.w }, h: .Fixed { pt: s.win.h }, style: root }) { mut v =>
         v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, Msg.Undo)
+        v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, Msg.Redo)
+        // While writing, the field takes these two for itself.
+        v.key(.Backspace, ui.Mods {}, Msg.Delete)
+        v.key(.Delete, ui.Mods {}, Msg.Delete)
+        v.key(.Escape, ui.Mods {}, Msg.Cancel)
         v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods { cmd: true }, Msg.Save)
         // A text field with a selection takes this one first, and copies the selection.
         v.key(ui.KeyIn.Char { ch: 'c' }, ui.Mods { cmd: true }, Msg.Copy)
         if s.typing.is_some() {
             v.key(.Enter, ui.Mods {}, Msg.Confirm)
-            v.key(.Escape, ui.Mods {}, Msg.Cancel)
         }
         bar(s, mut v)
         let line = v.style(ui.Style { bg: .Some(color(RAISED)) })
@@ -224,6 +276,7 @@ priv fn foot(s: State, mut v: ui.View<Msg>) {
             }
             v.rect("gap", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
             v.row("keys", ui.Box { w: .Hug, gap: SHORTCUT_GAP, align: .Center }) { mut v =>
+                shortcut(mut v, "delete", text.foot_delete.clone(), "⌫", face)
                 shortcut(mut v, "undo", text.foot_undo.clone(), "⌘Z", face)
                 shortcut(mut v, "save", text.foot_save.clone(), "⌘S", face)
                 shortcut(mut v, "copy", text.foot_copy.clone(), "⌘C", face)
@@ -259,6 +312,7 @@ priv fn bar(s: State, mut v: ui.View<Msg>) {
     // The left padding leaves room for the window buttons.
     let box = ui.Box { w: .Fill, h: .Fixed { pt: BAR_H - EDGE_H }, gap: 4.0, align: .Center, pad: ui.Insets { left: 96.0, top: EDGE_H, right: 20.0 }, style: surface }
     v.row("bar", box) { mut v =>
+        tool(s, mut v, "move", .Move, text.grab, s.tool == .Move, false, Msg.Pick(.Move))
         tool(s, mut v, "arrow", .Arrow, text.arrow, s.tool == .Arrow, false, Msg.Pick(.Arrow))
         tool(s, mut v, "frame", .Frame, text.frame, s.tool == .Frame, false, Msg.Pick(.Frame))
         if !s.font.bytes.is_empty() {
@@ -269,6 +323,7 @@ priv fn bar(s: State, mut v: ui.View<Msg>) {
             v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 }, style: line })
         }
         tool(s, mut v, "undo", .Undo, text.undo, false, !s.doc.can_undo() && s.typing.is_none(), Msg.Undo)
+        tool(s, mut v, "redo", .Redo, text.redo, false, !s.doc.can_redo(), Msg.Redo)
         v.rect("gap", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
         let save = button_style(mut v, s.faces.regular, TEXT, RAISED, LINE, LINE)
         v.button_box("save", text.save.clone(), .Hug, .Fixed { pt: BUTTON_H }, save, Msg.Save)
@@ -378,6 +433,7 @@ priv fn lifetime(status: Status) -> u64 {
         .None => 0,
         .Copied => 30,
         .Saved => 50,
+        .Unsaved => 66,
         .CopyFailed | .SaveFailed | .MissingGlyph => 80,
     }
 }
@@ -395,6 +451,7 @@ priv fn toast(s: State, mut v: ui.View<Msg>, size: ui.Size) {
         .CopyFailed => (text.failed_tag.clone(), text.copy_failed.clone()),
         .SaveFailed => (text.failed_tag.clone(), text.save_failed.clone()),
         .MissingGlyph => (text.failed_tag.clone(), text.missing_glyph.clone()),
+        .Unsaved => (text.unsaved_tag.clone(), text.escape_again.clone()),
     }
     let bold = font_of(s.faces.bold, 12.0)
     let tag_w = v.measure_text(tag, bold).ceil() + 18.0
@@ -473,44 +530,225 @@ priv fn mat(s: State, mut v: ui.View<Msg>) {
             v.image("image", ui.Size { w: s.w, h: s.h }, s.image)
         }
         marks(s, mut v)
+        // A mark being dragged is painted in its place in the order, in its new shape.
+        let dragged: Option<u64> = if s.held.is_some() && s.draft.is_some() { s.picked } else { .None }
+        let corrected: Option<u64> = if s.typing is .Some(typing) { typing.index } else { .None }
         for i in 0..s.doc.annotations.len() {
-            match s.doc.annotations[i] {
-                .Text { at, text: content, px, w, h, .. } => {
-                    if s.previews.get_view(i) is .Some(preview) {
-                        if preview.id.raw != 0 && preview.px == px && preview.text == content {
-                            let x = origin.x + at.x.to_f32() * s.scale
-                            let y = origin.y + at.y.to_f32() * s.scale
-                            let shown = ui.Size { w: w.to_f32() * s.scale, h: h.to_f32() * s.scale }
-                            word(mut v, "ink$i", x, y, shown, preview.id)
-                        }
-                    }
-                }
-                .Arrow { .. } | .Frame { .. } => v.canvas_static("ink$i", size) { c => paint(mut c, s.doc.annotations[i], origin, s.scale) },
+            // The text being corrected is in its field.
+            if corrected == .Some(i) { continue }
+            if dragged == .Some(i) {
+                if s.draft is .Some(draft) { painted(s, mut v, i, draft, true, origin, size) }
+            } else {
+                painted(s, mut v, i, s.doc.annotations[i], false, origin, size)
             }
         }
-        if s.draft is .Some(draft) {
-            v.canvas_static("draft", size) { c => paint(mut c, draft, origin, s.scale) }
+        if s.held.is_none() {
+            if s.draft is .Some(draft) {
+                v.canvas_static("draft", size) { c => paint(mut c, draft, origin, s.scale) }
+            }
         }
         if s.typing is .Some(typing) {
             let corners = label_corners(s, typing)
             v.canvas_static("label", size) { c => red_label(mut c, corners) }
         }
+        let chrome = selection(s)
+        for k in 0..(chrome.len() + SWATCHES - 1) / SWATCHES {
+            v.canvas_static("chrome$k", size) { c => swatches(mut c, chrome, k * SWATCHES) }
+        }
         v.rect("hit", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } })
         let scale = s.scale
         let writes = s.tool == .Text
+        v.on_input_masked(ui.InputMask.of(.Down).with(.Move).with(.Leave)) { move ev =>
+            match ev.kind {
+                .Down { clicks, .. } => {
+                    if clicks != 2 { return .Pass }
+                    let at = to_image(ev.x, ev.y, size, origin, scale)
+                    let .Some((i, _)) = grabbed(s, at) else { return .Pass }
+                    if s.doc.annotations[i] is .Text { .. } { .Send(Msg.Reopen(at)) } else { .Pass }
+                }
+                .Move => {
+                    let over = s.typing.is_none() && grabbed(s, to_image(ev.x, ev.y, size, origin, scale)).is_some()
+                    if over != s.over { .Send(Msg.Over(over)) } else { .Pass }
+                }
+                .Leave => if s.over { .Send(Msg.Over(false)) } else { .Pass },
+                _ => .Pass,
+            }
+        }
         v.on_drag { ev =>
-            if writes {
+            let from = to_image(ev.start_x - ev.rect.x, ev.start_y - ev.rect.y, size, origin, scale)
+            let to = to_image(ev.x - ev.rect.x, ev.y - ev.rect.y, size, origin, scale)
+            // The text tool draws nothing: it drags what the press grabs, and a release writes.
+            if writes && s.held.is_none() && grabbed(s, from).is_none() {
                 let x = ev.x - ev.rect.x
                 let y = ev.y - ev.rect.y
                 let inside = x >= 0.0 && y >= 0.0 && x < size.w && y < size.h
                 return if ev.kind == .End && inside { .Some(Msg.Place { x: x, y: y }) } else { .None }
             }
-            let from = to_image(ev.start_x - ev.rect.x, ev.start_y - ev.rect.y, size, origin, scale)
-            let to = to_image(ev.x - ev.rect.x, ev.y - ev.rect.y, size, origin, scale)
             .Some(Msg.Drag { kind: ev.kind, from: from, to: to })
         }
         if s.typing is .Some(typing) { field(s, mut v, typing, origin, size) }
         toast(s, mut v, size)
+    }
+}
+
+/// The mark `a`, which is the one `i` of the document. A text being resized shows the image of its
+/// old size, stretched.
+priv fn painted(s: State, mut v: ui.View<Msg>, i: u64, a: bitemark.core.Annotation, stretched: bool, origin: ui.canvas.Pt, size: ui.Size) {
+    match a {
+        .Text { at, text: content, px, w, h, .. } => {
+            if s.previews.get_view(i) is .Some(preview) {
+                if preview.id.raw != 0 && (stretched || preview.px == px) && preview.text == content {
+                    let x = origin.x + at.x.to_f32() * s.scale
+                    let y = origin.y + at.y.to_f32() * s.scale
+                    let shown = ui.Size { w: w.to_f32() * s.scale, h: h.to_f32() * s.scale }
+                    word(mut v, "ink$i", x, y, shown, preview.id)
+                }
+            }
+        }
+        .Arrow { .. } | .Frame { .. } => v.canvas_static("ink$i", size) { c => paint(mut c, a, origin, s.scale) },
+    }
+}
+
+/// The point `x`, `y` of the image, in points of the mat.
+priv fn on_mat(s: State, x: i64, y: i64) -> ui.canvas.Pt {
+    let origin = mat_origin(s)
+    ui.canvas.Pt.new(origin.x + x.to_f32() * s.scale, origin.y + y.to_f32() * s.scale)
+}
+
+/// Where `a` can be resized from, with the center of each grip in points of the mat.
+priv fn grips(s: State, a: bitemark.core.Annotation) -> Vec<(bitemark.core.Grip, ui.canvas.Pt)> {
+    match a {
+        .Arrow { line, .. } => {
+            let from = on_mat(s, line.from.x, line.from.y)
+            let to = on_mat(s, line.to.x, line.to.y)
+            let dx = to.x - from.x
+            let dy = to.y - from.y
+            let len = (dx * dx + dy * dy).sqrt()
+            // Past each end, so that the tip and what it points at stay in sight.
+            let k = if len > 0.0 { GRIP_PAST / len } else { 0.0 }
+            [(.From, ui.canvas.Pt.new(from.x - dx * k, from.y - dy * k)), (.To, ui.canvas.Pt.new(to.x + dx * k, to.y + dy * k))]
+        }
+        // The corners of a box are on the middle of its stroke.
+        .Frame { line, .. } => corner_grips(
+            on_mat(s, std.num.min(line.from.x, line.to.x), std.num.min(line.from.y, line.to.y)),
+            on_mat(s, std.num.max(line.from.x, line.to.x), std.num.max(line.from.y, line.to.y)),
+        ),
+        .Text { at, w, h, .. } => corner_grips(on_mat(s, at.x, at.y), on_mat(s, at.x + w, at.y + h)),
+    }
+}
+
+priv fn corner_grips(low: ui.canvas.Pt, high: ui.canvas.Pt) -> Vec<(bitemark.core.Grip, ui.canvas.Pt)> {
+    [
+        (.TopLeft, low),
+        (.TopRight, ui.canvas.Pt.new(high.x, low.y)),
+        (.BottomLeft, ui.canvas.Pt.new(low.x, high.y)),
+        (.BottomRight, high),
+    ]
+}
+
+/// Whether a press with `tool` can take hold of `a`.
+priv fn can_grab(tool: Tool, a: bitemark.core.Annotation) -> bool {
+    match tool {
+        .Move => true,
+        .Arrow => a is .Arrow { .. },
+        .Frame => a is .Frame { .. },
+        .Text => a is .Text { .. },
+    }
+}
+
+/// What a press on `at` takes hold of: a mark, by one of its grips or, with none, to move it.
+priv fn grabbed(s: State, at: bitemark.core.Point) -> Option<(u64, Option<bitemark.core.Grip>)> {
+    let count = s.doc.annotations.len()
+    if s.picked is .Some(i) {
+        if i < count {
+            let p = on_mat(s, at.x, at.y)
+            let nearest: Option<bitemark.core.Grip> = .None
+            let least = GRIP_REACH * GRIP_REACH
+            for (grip, center) in grips(s, s.doc.annotations[i]) {
+                let far = (center.x - p.x) * (center.x - p.x) + (center.y - p.y) * (center.y - p.y)
+                if far <= least {
+                    least = far
+                    nearest = .Some(grip)
+                }
+            }
+            if nearest.is_some() { return .Some((i, nearest)) }
+        }
+    }
+    let reach = (TOUCH_REACH / s.scale).round().to_i64()
+    // The last one is the one on top.
+    for k in 0..count {
+        let i = count - 1 - k
+        if can_grab(s.tool, s.doc.annotations[i]) && bitemark.core.touches(s.doc.annotations[i], at, reach) {
+            return .Some((i, .None))
+        }
+    }
+    .None
+}
+
+/// The rects that show which mark is selected: over every mark, only on screen.
+priv fn selection(s: State) -> Vec<Swatch> {
+    let out: Vec<Swatch> = []
+    if s.typing.is_some() { return out }
+    let .Some(i) = s.picked else { return out }
+    if i >= s.doc.annotations.len() { return out }
+    if s.held.is_some() && s.draft.is_some() {
+        if s.draft is .Some(draft) { dress(s, draft, mut out) }
+    } else {
+        dress(s, s.doc.annotations[i], mut out)
+    }
+    out
+}
+
+/// A white square with a border for each grip, and for a text also the line around its label.
+priv fn dress(s: State, a: bitemark.core.Annotation, mut out: Vec<Swatch>) {
+    if a is .Text { at, w, h, .. } {
+        dashed(on_mat(s, at.x, at.y), on_mat(s, at.x + w, at.y + h), mut out)
+    }
+    for (_, center) in grips(s, a) {
+        let x = (center.x - GRIP_SIDE / 2.0).round()
+        let y = (center.y - GRIP_SIDE / 2.0).round()
+        out.push(swatch(x - 1.0, y - 1.0, GRIP_SIDE + 2.0, GRIP_SIDE + 2.0, bitemark.core.INK))
+        out.push(swatch(x, y, GRIP_SIDE, GRIP_SIDE, TEXT))
+    }
+}
+
+priv fn swatch(x: f32, y: f32, w: f32, h: f32, ink: bitemark.core.Rgb) -> Swatch {
+    Swatch { rect: ui.Rect { x: x, y: y, w: w, h: h }, ink: ink }
+}
+
+/// A line of 1 around the box from `low` to `high`, dark with white dashes, so that it is seen on a
+/// light capture and on a dark one.
+priv fn dashed(low: ui.canvas.Pt, high: ui.canvas.Pt, mut out: Vec<Swatch>) {
+    let left = low.x.round() - 1.0
+    let top = low.y.round() - 1.0
+    let right = high.x.round()
+    let bottom = high.y.round()
+    let wide = right - left + 1.0
+    let tall = bottom - top - 1.0
+    out.push(swatch(left, top, wide, 1.0, bitemark.core.INK))
+    out.push(swatch(left, bottom, wide, 1.0, bitemark.core.INK))
+    out.push(swatch(left, top + 1.0, 1.0, tall, bitemark.core.INK))
+    out.push(swatch(right, top + 1.0, 1.0, tall, bitemark.core.INK))
+    let done: f32 = 0.0
+    while done < wide {
+        let long = std.num.min(DASH, wide - done)
+        out.push(swatch(left + done, top, long, 1.0, TEXT))
+        out.push(swatch(left + done, bottom, long, 1.0, TEXT))
+        done += DASH_STEP
+    }
+    let down: f32 = 0.0
+    while down < tall {
+        let long = std.num.min(DASH, tall - down)
+        out.push(swatch(left, top + 1.0 + down, 1.0, long, TEXT))
+        out.push(swatch(right, top + 1.0 + down, 1.0, long, TEXT))
+        down += DASH_STEP
+    }
+}
+
+/// Paints as many of `parts`, from `first` on, as one canvas holds.
+priv fn swatches(mut c: ui.canvas.Ctx, parts: Vec<Swatch>, first: u64) {
+    for i in first..std.num.min(first + SWATCHES, parts.len()) {
+        block(mut c, parts[i].rect, color(parts[i].ink))
     }
 }
 
@@ -529,7 +767,7 @@ priv fn word(mut v: ui.View<Msg>, key: str, x: f32, y: f32, size: ui.Size, image
 }
 
 /// Bare letters over the label, in its ink and its face.
-priv fn field_style(faces: Faces) -> ui.Style {
+priv fn field_style(faces: Faces, size: f32 = TEXT_PT) -> ui.Style {
     let ink = color(bitemark.core.INK)
     let none = Option.Some(ui.Color.clear())
     ui.Style {
@@ -542,22 +780,24 @@ priv fn field_style(faces: Faces) -> ui.Style {
         pressed_border: none,
         color: .Some(ink),
         caret_ink: .Some(ink),
-        font: font_of(faces.bold, TEXT_PT),
+        font: font_of(faces.bold, size),
     }
 }
 
 /// The text field, placed so that the text does not move when it is confirmed.
 priv fn field(s: State, mut v: ui.View<Msg>, typing: Typing, origin: ui.canvas.Pt, size: ui.Size) {
-    let margin = bitemark.core.text_margin(text_px(s))
+    let margin = bitemark.core.text_margin(typing.px)
+    // How much larger than a new one this text is shown.
+    let grown = typing.px.to_f32() * s.scale / TEXT_PT
     let left = std.num.max(origin.x + (typing.at.x + margin).to_f32() * s.scale, 0.0)
-    let top = std.num.max(origin.y + typing.at.y.to_f32() * s.scale + FIELD_DY, 0.0)
-    let st = v.style(field_style(s.faces))
+    let top = std.num.max(origin.y + typing.at.y.to_f32() * s.scale + FIELD_DY * grown, 0.0)
+    let st = v.style(field_style(s.faces, TEXT_PT * grown))
     let width = std.num.max(size.w - left, 0.0)
     let name = strings(s.lang).text
     v.col("typing", ui.Box { pad: ui.Insets { left: left, top: top } }) { mut v =>
         // An empty field draws its label as a hint, and it would come out of the red label. So the
         // name goes apart, only for screen readers.
-        v.field("draft", "", typing.text, ui.FieldSpec { w: .Fixed { pt: width }, h: .Fixed { pt: FIELD_H }, style: st }) { move t => Msg.Typed(move t) }
+        v.field("draft", "", typing.text, ui.FieldSpec { w: .Fixed { pt: width }, h: .Fixed { pt: FIELD_H * grown }, style: st }) { move t => Msg.Typed(move t) }
         v.describe_label(name)
     }
 }
@@ -667,24 +907,29 @@ priv fn marks(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-/// The annotation that confirming `typing` would add.
+/// The annotation that confirming `typing` would leave.
 priv fn written(s: State, typing: Typing) -> bitemark.core.Annotation {
-    bitemark.core.Annotation.Text { at: typing.at, text: typing.text.clone(), px: text_px(s), w: typing.w, h: typing.h, cut: bitemark.core.next_cut(s.doc) }
+    bitemark.core.Annotation.Text { at: typing.at, text: typing.text.clone(), px: typing.px, w: typing.w, h: typing.h, cut: typing.cut }
 }
 
-/// The canvas with the draft and the text being written in it, in image pixels.
+/// The canvas with the draft and the text being written in it, in image pixels. A mark being
+/// dragged or corrected counts once, as it is now.
 priv fn live_canvas(s: State) -> bitemark.core.Rect {
     let wide = (s.w / s.scale).round().to_u64().to_u32()
     let high = (s.h / s.scale).round().to_u64().to_u32()
-    let done = bitemark.core.canvas_of(wide, high, s.doc)
-    let only = bitemark.core.Document { room: s.doc.room, pad: s.doc.pad }
-    if s.draft is .Some(draft) { only.add(bitemark.core.copy_of(draft)) }
-    if s.typing is .Some(typing) {
-        if !typing.text.trim().is_empty() { only.add(written(s, typing)) }
+    let dragged: Option<u64> = if s.held.is_some() && s.draft.is_some() { s.picked } else { .None }
+    let corrected: Option<u64> = if s.typing is .Some(typing) { typing.index } else { .None }
+    let list: Vec<bitemark.core.Annotation> = []
+    for i in 0..s.doc.annotations.len() {
+        if corrected == .Some(i) || dragged == .Some(i) { continue }
+        list.push(bitemark.core.copy_of(s.doc.annotations[i]))
     }
-    if only.annotations.is_empty() { return done }
-    // Each side grows on its own, so both canvases together are the canvas of all of it.
-    joined(done, bitemark.core.canvas_of(wide, high, only))
+    if s.draft is .Some(draft) { list.push(bitemark.core.copy_of(draft)) }
+    if s.typing is .Some(typing) {
+        if !typing.text.trim().is_empty() { list.push(written(s, typing)) }
+    }
+    // Not with `add`, which would keep a history of it.
+    bitemark.core.canvas_of(wide, high, bitemark.core.Document { annotations: move list, room: s.doc.room, pad: s.doc.pad })
 }
 
 priv fn paint(mut c: ui.canvas.Ctx, a: bitemark.core.Annotation, origin: ui.canvas.Pt, scale: f32) {
@@ -732,8 +977,7 @@ priv fn arrow(mut c: ui.canvas.Ctx, outline: [bitemark.core.Vertex; 7], origin: 
 /// The corners of the label of the text being written, in points of the mat: the place, size and
 /// cut that it will have when confirmed.
 priv fn label_corners(s: State, typing: Typing) -> [ui.canvas.Pt; 6] {
-    let cut = bitemark.core.next_cut(s.doc)
-    let outline = bitemark.core.label_outline(typing.w, typing.h, cut)
+    let outline = bitemark.core.label_outline(typing.w, typing.h, typing.cut)
     let origin = mat_origin(s)
     let at = ui.canvas.Pt.new(origin.x + typing.at.x.to_f32() * s.scale, origin.y + typing.at.y.to_f32() * s.scale)
     [
@@ -772,24 +1016,48 @@ priv fn tri(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas
 }
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    // Doing anything else answers the warning of Escape.
+    if s.status == .Unsaved && !(msg is .Tick || msg is .Over(_) || msg is .Cancel) { s.status = .None }
     match move msg {
         Msg.Place { x, y } => place(mut s, x, y, mut cmds),
         Msg.Typed(content) => typed(mut s, move content),
         Msg.Confirm => confirm(mut s),
-        Msg.Cancel => s.typing = .None,
+        Msg.Cancel => escape(mut s),
         Msg.Drag { kind, from, to } => drag(mut s, kind, bitemark.core.Line { from: from, to: to }),
         Msg.Pick(tool) => {
             confirm(mut s)
             s.tool = tool
-        }
-        Msg.Undo => {
-            if s.typing.is_some() {
-                s.typing = .None
-            } else if s.doc.undo() {
-                s.status = .None
-                s.saved = false
+            if s.picked is .Some(i) {
+                if i >= s.doc.annotations.len() || !can_grab(tool, s.doc.annotations[i]) { s.picked = .None }
             }
         }
+        // The list must not change under a drag: not here, in `Redo` or in `Delete`.
+        Msg.Undo => {
+            if s.held.is_none() {
+                s.picked = .None
+                if s.typing.is_some() {
+                    s.typing = .None
+                } else if s.doc.undo() {
+                    changed(mut s)
+                }
+            }
+        }
+        Msg.Redo => {
+            if s.held.is_none() && s.typing.is_none() {
+                s.picked = .None
+                if s.doc.redo() { changed(mut s) }
+            }
+        }
+        Msg.Delete => {
+            if s.held.is_none() && s.typing.is_none() {
+                if s.picked is .Some(i) {
+                    s.picked = .None
+                    if s.doc.remove(i) { changed(mut s) }
+                }
+            }
+        }
+        Msg.Reopen(at) => reopen(mut s, at, mut cmds),
+        Msg.Over(over) => s.over = over,
         Msg.Copy => {
             confirm(mut s)
             queue(mut s, .Copy)
@@ -806,9 +1074,43 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+/// What follows every change of the marks: they are in no file, and were not copied.
+priv fn changed(mut s: State) {
+    s.saved = false
+    s.taken = false
+    s.status = .None
+}
+
+/// One step back for each press: the text being written, the selected mark, and then the editor,
+/// which warns first when its marks would be lost. During a drag it does nothing.
+priv fn escape(mut s: State) {
+    if s.held.is_some() || s.draft.is_some() { return }
+    if s.typing.is_some() {
+        s.typing = .None
+    } else if s.picked.is_some() {
+        s.picked = .None
+    } else if !s.doc.annotations.is_empty() && !s.saved && !s.taken && s.status != .Unsaved {
+        notify(mut s, .Unsaved)
+    } else {
+        s.leaving = true
+    }
+}
+
+/// Opens the field again over the text on `at`, to correct it.
+priv fn reopen(mut s: State, at: bitemark.core.Point, mut cmds: ui.Cmds<Msg>) {
+    confirm(mut s)
+    let .Some((i, _)) = grabbed(s, at) else { return }
+    if s.doc.annotations[i] is .Text { at: corner, text: content, px, w, h, cut } {
+        s.typing = .Some(Typing { at: corner, text: content.clone(), w: w, h: h, px: px, cut: cut, index: .Some(i) })
+        s.picked = .Some(i)
+        cmds.focus(draft_path(ui.key("root")))
+    }
+}
+
 /// Opens an empty text with its caret on the point `x`, `y` of the mat.
 priv fn place(mut s: State, x: f32, y: f32, mut cmds: ui.Cmds<Msg>) {
     confirm(mut s)
+    s.picked = .None
     let px = text_px(s)
     let margin = bitemark.core.text_margin(px)
     let (w, h) = bitemark.core.text_size(s.font.bytes.view_of(), "", px) catch {
@@ -831,7 +1133,7 @@ priv fn place(mut s: State, x: f32, y: f32, mut cmds: ui.Cmds<Msg>) {
     // The top limit goes last, so it wins over the bottom one.
     let at_y = if origin.y + floored_y.to_f32() * s.scale < highest { ((highest - origin.y) / s.scale).ceil().to_i64() } else { floored_y }
     let at = bitemark.core.Point { x: at_x, y: at_y }
-    s.typing = .Some(Typing { at: at, text: "", w: w, h: h })
+    s.typing = .Some(Typing { at: at, text: "", w: w, h: h, px: px, cut: bitemark.core.next_cut(s.doc), index: .None })
     cmds.focus(draft_path(ui.key("root")))
 }
 
@@ -853,7 +1155,7 @@ priv fn typed(mut s: State, move content: str) {
         s.typing = .Some(move typing)
         return
     }
-    let (w, h) = bitemark.core.text_size(s.font.bytes.view_of(), content, text_px(s)) catch {
+    let (w, h) = bitemark.core.text_size(s.font.bytes.view_of(), content, typing.px) catch {
         bitemark.core.TextError { .. } => {
             s.typing = .Some(move typing)
             return
@@ -868,17 +1170,36 @@ priv fn typed(mut s: State, move content: str) {
         return
     }
     s.status = .None
-    s.typing = .Some(Typing { at: typing.at, text: move content, w: w, h: h })
+    s.typing = .Some(Typing { at: typing.at, text: move content, w: w, h: h, px: typing.px, cut: typing.cut, index: typing.index })
 }
 
-/// Closes the field, if open, and keeps its text unless it is blank.
+/// Closes the field, if open. A new text is kept unless it is blank. A corrected one takes the new
+/// words, and is removed when they are blank.
 priv fn confirm(mut s: State) {
     let .Some(typing) = std.mem.replace(mut s.typing, .None) else { return }
-    if typing.text.trim().is_empty() { return }
+    let blank = typing.text.trim().is_empty()
+    let .Some(i) = typing.index else {
+        if !blank {
+            let done = written(s, typing)
+            s.doc.add(move done)
+            changed(mut s)
+        }
+        return
+    }
+    if blank {
+        if s.doc.remove(i) {
+            s.picked = .None
+            changed(mut s)
+        }
+        return
+    }
+    if i >= s.doc.annotations.len() { return }
+    // The same words change nothing, whatever they measure now.
+    if s.doc.annotations[i] is .Text { text: before, .. } {
+        if before == typing.text { return }
+    }
     let done = written(s, typing)
-    s.status = .None
-    s.saved = false
-    s.doc.add(move done)
+    if s.doc.replace(i, move done) { changed(mut s) }
 }
 
 /// Compares `previews` with the annotations by index, up to the first text, size or cut that differs.
@@ -908,15 +1229,124 @@ priv fn preview_of(a: bitemark.core.Annotation) -> Preview {
     }
 }
 
+/// A drag of a mark that the press grabbed, or else one that draws with the tool.
 priv fn drag(mut s: State, kind: ui.DragKind, line: bitemark.core.Line) {
+    if kind == .Start { grab(mut s, line.from) }
+    if s.held.is_some() {
+        pull(mut s, kind, line)
+        return
+    }
     let next: Option<bitemark.core.Annotation> = if kind != .Cancel && is_drag(s, line) { shape(s, line) } else { .None }
     // A click, which never had a draft, keeps the status.
     if next.is_some() || s.draft.is_some() { s.status = .None }
     s.draft = move next
     if kind == .End {
         if std.mem.replace(mut s.draft, .None) is .Some(done) {
-            s.saved = false
             s.doc.add(move done)
+            changed(mut s)
         }
     }
+}
+
+/// Selects and holds what is under a press on `at`. With nothing there, the selection goes.
+priv fn grab(mut s: State, at: bitemark.core.Point) {
+    // Confirming can change the list, so it goes first.
+    confirm(mut s)
+    s.draft = .None
+    if grabbed(s, at) is .Some((i, grip)) {
+        s.picked = .Some(i)
+        s.held = .Some(Held { grip: grip, moving: false })
+    } else {
+        s.picked = .None
+        s.held = .None
+    }
+}
+
+/// Moves or resizes the held mark. The document changes only on release.
+priv fn pull(mut s: State, kind: ui.DragKind, line: bitemark.core.Line) {
+    let .Some(held) = s.held else { return }
+    let .Some(i) = s.picked else {
+        s.held = .None
+        s.draft = .None
+        return
+    }
+    if kind == .Cancel || i >= s.doc.annotations.len() {
+        s.held = .None
+        s.draft = .None
+        return
+    }
+    let dx = (line.to.x - line.from.x).to_f32() * s.scale
+    let dy = (line.to.y - line.from.y).to_f32() * s.scale
+    let moving = held.moving || dx * dx + dy * dy >= MIN_MOVE * MIN_MOVE
+    s.held = .Some(Held { grip: held.grip, moving: moving })
+    if moving {
+        if adjusted(s, i, held.grip, line) is .Some(next) { s.draft = .Some(bitemark.core.copy_of(next)) }
+    }
+    if kind == .End {
+        s.held = .None
+        if std.mem.replace(mut s.draft, .None) is .Some(done) {
+            if s.doc.replace(i, move done) { changed(mut s) }
+        }
+    }
+}
+
+/// The mark `i` as a drag along `line` leaves it, from how it was at the press. None keeps what the
+/// drag showed last.
+priv fn adjusted(s: State, i: u64, grip: Option<bitemark.core.Grip>, line: bitemark.core.Line) -> Option<bitemark.core.Annotation> {
+    let dx = line.to.x - line.from.x
+    let dy = line.to.y - line.from.y
+    let .Some(by) = grip else { return .Some(carried(s, s.doc.annotations[i], dx, dy)) }
+    let least = std.num.max((MIN_TEXT_PT / s.scale).round().to_i64(), 1)
+    let most = (MAX_TEXT_PT / s.scale).round().to_i64()
+    let next = bitemark.core.resized(s.doc.annotations[i], by, dx, dy, s.font.bytes.view_of(), least, most) catch {
+        bitemark.core.TextError { .. } => return .None,
+    }
+    match next {
+        .Arrow { line: ends, .. } | .Frame { line: ends, .. } => {
+            // Too short to be drawn, so too short to be left.
+            if !is_drag(s, ends) { return .Some(bitemark.core.copy_of(s.doc.annotations[i])) }
+        }
+        .Text { .. } => {
+            if !stays(s, s.doc.annotations[i], next) { return .None }
+        }
+    }
+    .Some(move next)
+}
+
+/// `a` moved by `dx`, `dy`. A text stops at the edges of its area, and when it does not fit the left
+/// and top ones win.
+priv fn carried(s: State, a: bitemark.core.Annotation, dx: i64, dy: i64) -> bitemark.core.Annotation {
+    if a is .Text { at, px, w, h, .. } {
+        let area = text_area(s, px)
+        let x = std.num.max(std.num.min(at.x + dx, area.x + area.w - w), area.x)
+        let y = std.num.max(std.num.min(at.y + dy, area.y + area.h - h), area.y)
+        return bitemark.core.moved(a, x - at.x, y - at.y)
+    }
+    bitemark.core.moved(a, dx, dy)
+}
+
+/// Where a label of size `px` can be: in the mat and in the room, where the export cuts. At the top
+/// its field must fit too, as in `place`.
+priv fn text_area(s: State, px: i64) -> bitemark.core.Rect {
+    let size = mat_size(s)
+    let origin = mat_origin(s)
+    let highest = std.num.max(0.0, -FIELD_DY * (px.to_f32() * s.scale / TEXT_PT))
+    let room = s.doc.room
+    let left = std.num.max((-origin.x / s.scale).ceil().to_i64(), room.x)
+    let top = std.num.max(((highest - origin.y) / s.scale).ceil().to_i64(), room.y)
+    let right = std.num.min(((size.w - origin.x) / s.scale).floor().to_i64(), room.x + room.w)
+    let bottom = std.num.min(((size.h - origin.y) / s.scale).floor().to_i64(), room.y + room.h)
+    bitemark.core.Rect { x: left, y: top, w: right - left, h: bottom - top }
+}
+
+/// Whether the resized label `now` stays in its area. A side that was already out of it, as a smaller
+/// window leaves it, only has to go no further.
+priv fn stays(s: State, was: bitemark.core.Annotation, now: bitemark.core.Annotation) -> bool {
+    let .Text { px, .. } = now else { return false }
+    let area = text_area(s, px)
+    let old = bitemark.core.bounds(was)
+    let new = bitemark.core.bounds(now)
+    new.x >= std.num.min(area.x, old.x) && new.y >= std.num.min(area.y, old.y)
+        && new.x + new.w <= std.num.max(area.x + area.w, old.x + old.w)
+        && new.y + new.h <= std.num.max(area.y + area.h, old.y + old.h)
 }

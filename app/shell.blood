@@ -116,6 +116,8 @@ priv struct Desk {
     redraw: bool = false,
     /// A window is to be opened, so the next turn must not wait for an event.
     wake: bool = false,
+    /// An Escape was taken and its key may still be down: it repeats, and would walk every step.
+    escape_held: bool = false,
 }
 
 priv fn desk(lang: Lang, linked: bool, config: str, system_folder: str, home: str) -> Desk needs { std.sys.Fs } {
@@ -282,6 +284,11 @@ priv fn edit(mut d: Desk, id: u64, move msg: Msg, mut cmds: ui.Cmds<AppMsg>) {
         copied_again(mut d.editors[i].state)
         return
     }
+    if msg == .Cancel {
+        // One press is one step, also when it closed its editor and another one took the key.
+        if d.escape_held { return }
+        d.escape_held = true
+    }
     let inner = ui.Cmds.new<Msg>()
     on(mut d.editors[i].state, move msg, mut inner)
     inner.drain { move effect =>
@@ -295,6 +302,12 @@ priv fn edit(mut d: Desk, id: u64, move msg: Msg, mut cmds: ui.Cmds<AppMsg>) {
             // A new effect of the editor must not be lost in silence.
             .After { .. } | .Animate { .. } | .Quit | .Fullscreen | .Authority { .. } => assert false,
         }
+    }
+    if d.editors[i].state.leaving {
+        d.editors[i].state.leaving = false
+        close_window(mut d, .Editor(id))
+        // The next turn is the one that takes the window away.
+        d.wake = true
     }
 }
 
@@ -781,6 +794,10 @@ priv fn tend(mut e: Editor, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bitem
         finish_requests(mut e, fonts)
         changed = true
     }
+    // The field has its own cursor.
+    let cursor: ui.PointerCursor = if e.state.over && e.state.typing.is_none() { .Pointer } else { .Default }
+    // False means that the window is gone, and its cursor with it.
+    let _ = runner.with_window(win_id) { win => let _ = win.set_cursor(cursor) }
     changed
 }
 
@@ -915,7 +932,8 @@ priv fn declare(d: Desk, mut shell: ui.app.Shell<Win, AppMsg>) {
     }
     let fd = watched(d)
     if fd >= 0 { shell.fd(fd, AppMsg.Link) }
-    if telling(d) { shell.every("tick", std.time.millis(TICK_MS), AppMsg.Tick) }
+    // The ticks also wake the loop to see the key of Escape go up.
+    if telling(d) || d.escape_held { shell.every("tick", std.time.millis(TICK_MS), AppMsg.Tick) }
 }
 
 priv fn draw_editor(id: u64, s: State, mut v: ui.View<AppMsg>) {
@@ -950,6 +968,7 @@ priv fn one_turn(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bit
         on_app,
     )
     if !running { return false }
+    if d.escape_held && !System.key_down() { d.escape_held = false }
     if !d.started {
         d.started = true
         // What was said before the first turn is already there.
