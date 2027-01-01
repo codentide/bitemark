@@ -14,7 +14,7 @@ It lives in the menu bar. There is no account and nothing is uploaded.
 ## What it does
 
 - **Copies right away:** the capture is ready to paste when you let go of the mouse. Settings has what happens next: show it, copy it, save it.
-- **Waits quietly:** about 11 MB of memory in the menu bar, and no processor.
+- **Waits quietly:** about 17 MB of memory in the menu bar, and no processor.
 - **Marks:** arrows, boxes and text on red labels.
 - **Captures:** an area, the whole screen, or the whole screen after 3 seconds.
 - **Opens:** an image file, or the image on your clipboard.

@@ -35,7 +35,7 @@ bitemark/
 | M1b. Ajustar | Mover, arrastrar y agrandar lo ya puesto |
 | M2. Acabado | Recorte, pixelado y fondo con degradado, esquinas redondeadas y sombra |
 | M3. MVP | Atajo global y `.app`: se usa sin terminal |
-| M4. Liviana | En espera usa unos 11 MB, y una captura se puede pegar sin esperar al editor |
+| M4. Liviana | En espera usa de 11 a 17 MB, y una captura se puede pegar sin esperar al editor |
 
 Cada hito exige `blood check`, `blood lint` y `blood test` en verde.
 
@@ -238,7 +238,7 @@ Decidido por Marco:
 
 Cómo funciona:
 
-- **El proceso fijo** tiene el menú y el atajo. Captura, copia el PNG original y guarda. Nunca abre `ui`: por eso usa 11 MB.
+- **El proceso fijo** tiene el menú y el atajo. Captura, copia el PNG original y guarda. Nunca abre `ui`: por eso usa de 11 a 17 MB.
 - **El editor** es el mismo programa con `--editor`. Tiene todas las ventanas, arranca al apretar el atajo y termina con la última.
 - Se hablan por un socket, con una línea por mensaje (`app/wire.blood`). El editor confirma cada pedido: si se va sin confirmar,
   otro lo recibe.
@@ -256,6 +256,8 @@ Lo prueba Marco: el permiso con los dos procesos, el atajo real, la mordida, apa
 
 Límites conocidos:
 
+- Con uso real la memoria en espera queda en 17 MB, más que los 13 del criterio 2, que solo se cumplió en la copia de prueba. No sube
+  con más capturas. Casi todo son 33 bloques iguales de 352 KB, sin causa confirmada.
 - Guardar falla si la carpeta se alcanza por un enlace simbólico, como puede pasar con Dropbox: es de `std.sys.Fs` en Blood 0.0.28.
 - Si se cambian los Ajustes desde `./bitemark foto.png` con la app abierta, la app no se entera y puede pisarlos.
 - Si el proceso fijo se cae con un editor abierto, quizá el ícono no vuelva hasta cerrar ese editor. No se vio pasar.
@@ -276,7 +278,7 @@ Mismas pruebas, en la misma Mac, varias corridas, reportando la mediana:
 |---|---|---|
 | Del atajo a poder seleccionar | sin medir | sin medir |
 | De la selección al clipboard | sin medir | sin medir |
-| Memoria en espera | 11 MB | 101 MB |
+| Memoria en espera | 11 MB al abrir, 17 MB con uso real | 101 a 107 MB |
 | Procesador en espera, en 10 s | 0 ms | 0,2 ms |
 | Tamaño de la app | 3,9 MB | 6,6 MB |
 
