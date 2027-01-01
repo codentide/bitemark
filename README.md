@@ -32,7 +32,7 @@ Either way, macOS asks for a permission called screen and system audio recording
 
 - **Copies right away:** the capture is ready to paste when you let go of the mouse. Settings has what happens next: show it, copy it, save it.
 - **Waits quietly:** about 17 MB of memory in the menu bar, and no processor.
-- **Marks:** arrows, boxes and text on red labels.
+- **Marks:** arrows, boxes and text on red labels. A mark can be moved and resized after drawing it, with the Move tool or with the one that made it. Double click a text to correct it.
 - **Captures:** an area, the whole screen, or the whole screen after 3 seconds.
 - **Opens:** an image file, or the image on your clipboard.
 - **Keeps your original:** marks are added on export. Draw past the edge and the image grows to fit.
@@ -45,7 +45,10 @@ Either way, macOS asks for a permission called screen and system audio recording
 | `⇧⌘2` | Capture an area from any app. Change it in Settings |
 | `⌘C` | Copy the image with its marks, and close the editor. Settings can keep it open |
 | `⌘S` | Save a PNG in your screenshots folder |
-| `⌘Z` | Undo the last mark |
+| `⌘Z` | Undo the last change |
+| `⇧⌘Z` | Redo it |
+| `⌫` | Delete the selected mark |
+| `Esc` | Let go of the selected mark, and then close the editor |
 | `Enter` / `Esc` | Keep or discard the text you are typing |
 
 ## Build it
@@ -63,7 +66,6 @@ If you build often, run `scripts/certificate.sh` once. It creates a local signin
 
 ## Not there yet
 
-- Move or resize a mark after drawing it
 - Crop and pixelate. **Do not use Bitemark to hide secrets yet**
 - Backgrounds for sharing
 - Windows and Linux
