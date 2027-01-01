@@ -21,6 +21,18 @@ blood check && blood lint && blood test
 blood build -o ./bitemark
 ```
 
+## Branches (gitflow)
+
+- `main` is what is published. Each push to it publishes `site/`, and people install from its `scripts/install.sh`.
+  It only gets `release/*` and `hotfix/*`, and each of those ends in a tag `vX.Y.Z`.
+- `develop` is where the next version comes together. Work starts here.
+- `feature/<name>` starts from `develop` and goes back to it.
+- `release/X.Y.Z` starts from `develop`: the version, the last fixes and the manual checks. It goes to `main` and back to `develop`.
+- `hotfix/X.Y.Z` starts from `main`, for what cannot wait. It goes to `main` and back to `develop`.
+- Merge with `--no-ff`, so that each feature and release can be seen in the history.
+- The version is in `package.blood` and in `assets/app/Info.plist`: change both.
+- Merging to `main`, tagging and publishing need the word of Marco each time.
+
 ## Architecture
 
 - `core/` (document, shapes, export) imports nothing about windows or the operating system.
