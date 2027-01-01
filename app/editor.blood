@@ -14,6 +14,7 @@ namespace bitemark.app
     Undo,
     Copy,
     Save,
+    Tick,
 }
 
 /// What the user asked for and the run loop has not done yet.
@@ -53,6 +54,8 @@ pub struct State {
     pub lang: Lang = .En,
     pub request: Request = .None,
     pub status: Status = .None,
+    /// Ticks since `status` was set, which move its animation and end it.
+    pub age: u64 = 0,
     /// Without bytes there is no text tool.
     pub font: bitemark.platform.Font = bitemark.platform.Font {},
     pub faces: Faces = Faces {},
@@ -60,7 +63,8 @@ pub struct State {
     pub previews: Vec<Preview> = [],
 }
 
-const BAR_H: f32 = 44.0
+/// The height of a unified toolbar of the system, which centers the window buttons in it.
+const BAR_H: f32 = 52.0
 /// The line that closes the bar, part of its height.
 const EDGE_H: f32 = 1.0
 /// Distance between the dots of the mat, and side of the image that holds them, both in points.
@@ -70,6 +74,20 @@ const TILE: u64 = 512
 /// How far the pointer must move, in window points, before a press counts as a drag.
 /// Below it the direction is mostly hand jitter, and the arrow head would spin.
 const MIN_DRAG: f32 = 8.0
+
+/// How often a status moves. All motion goes in steps of one tick, without fades.
+const TICK_MS: i64 = 60
+/// The ticks that the jaws take to close over the Copy button, and then to open.
+const BITE: u64 = 3
+/// The ticks that the toast takes to come in, and to leave.
+const SLIDE: u64 = 3
+
+const BUTTON_H: f32 = 28.0
+/// Wide enough for the longest text of the Copy button, so nothing moves when it changes.
+const COPY_W: f32 = 80.0
+const TOAST_H: f32 = 40.0
+const TOAST_GAP: f32 = 16.0
+const TAG_H: f32 = 24.0
 
 /// Font size and height of the text field, in window points.
 const TEXT_PT: f32 = 28.0
@@ -119,6 +137,9 @@ pub fn resize_window(mut s: State, win: ui.Size) {
     let high = (s.h / s.scale).round().to_i64()
     s.doc.room = joined(s.doc.room, bitemark.core.Rect { x: -ex, y: -ey, w: wide + 2 * ex, h: high + 2 * ey })
     s.doc.pad = (12.0 / s.scale).round().to_i64()
+    // The dots of the export are the ones of the mat, which start at its corner.
+    let scale = s.scale.to_f64()
+    s.doc.grid = bitemark.core.Grid { cell: CELL.to_f64() / scale, x: -origin.x.to_f64() / scale, y: -origin.y.to_f64() / scale }
 }
 
 priv fn joined(old: bitemark.core.Rect, new: bitemark.core.Rect) -> bitemark.core.Rect {
@@ -147,7 +168,7 @@ priv fn bar(s: State, mut v: ui.View<Msg>) {
     let text = strings(s.lang)
     let surface = v.style(ui.Style { bg: .Some(color(SURFACE)) })
     // The left padding leaves room for the window buttons.
-    let box = ui.Box { w: .Fill, h: .Fixed { pt: BAR_H - EDGE_H }, gap: 4.0, align: .Center, pad: ui.Insets { left: 84.0, top: EDGE_H, right: 10.0 }, style: surface }
+    let box = ui.Box { w: .Fill, h: .Fixed { pt: BAR_H - EDGE_H }, gap: 4.0, align: .Center, pad: ui.Insets { left: 96.0, top: EDGE_H, right: 20.0 }, style: surface }
     v.row("bar", box) { mut v =>
         tool(s, mut v, "arrow", .Arrow, text.arrow, s.tool == .Arrow, false, Msg.Pick(.Arrow))
         tool(s, mut v, "frame", .Frame, text.frame, s.tool == .Frame, false, Msg.Pick(.Frame))
@@ -160,31 +181,143 @@ priv fn bar(s: State, mut v: ui.View<Msg>) {
         }
         tool(s, mut v, "undo", .Undo, text.undo, false, s.doc.annotations.is_empty() && s.typing.is_none(), Msg.Undo)
         v.rect("gap", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
-        notice(s, mut v)
-        let save = button_style(mut v, s.faces.regular, TEXT, SURFACE, RAISED, LINE)
-        v.button_box("save", text.save.clone(), .Hug, .Fixed { pt: 28.0 }, save, Msg.Save)
-        let copy = button_style(mut v, s.faces.bold, BACKGROUND, ACTION, ACTION_HOVER, bitemark.core.RED)
-        v.button_box("copy", text.copy.clone(), .Hug, .Fixed { pt: 28.0 }, copy, Msg.Copy)
+        let save = button_style(mut v, s.faces.regular, TEXT, RAISED, LINE, LINE)
+        v.button_box("save", text.save.clone(), .Hug, .Fixed { pt: BUTTON_H }, save, Msg.Save)
+        // With the gaps of the row at its sides, it keeps the two buttons 8 points apart.
+        v.rect("space", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 1.0 } })
+        copy_button(s, mut v)
+    }
+}
+
+/// How far the jaws are closed over the Copy button, from 0 to 1.
+priv fn bite(s: State) -> f32 {
+    if s.status != .Copied { return 0.0 }
+    let steps = BITE.to_f32()
+    let age = s.age.to_f32() + 1.0
+    // They stay closed for one more tick.
+    std.num.clamp(if age <= steps { age / steps } else { (2.0 * steps + 1.0 - age) / steps }, 0.0, 1.0)
+}
+
+/// Two jaws bite the button when the image is copied, and its text has changed when they open.
+priv fn copy_button(s: State, mut v: ui.View<Msg>) {
+    let text = strings(s.lang)
+    let st = button_style(mut v, s.faces.bold, BACKGROUND, ACTION, ACTION_HOVER, bitemark.core.RED)
+    let closed = bite(s)
+    // The letters have almost the color of the jaws, and would blur the teeth.
+    let label = if closed > 0.0 { "" } else if s.status == .Copied { text.copied.clone() } else { text.copy.clone() }
+    let size = ui.Size { w: COPY_W, h: BUTTON_H }
+    v.stack("copy", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) { mut v =>
+        v.button_box("hit", label, .Fixed { pt: size.w }, .Fixed { pt: size.h }, st, Msg.Copy)
+        v.describe_label(if s.status == .Copied { text.copied } else { text.copy })
+        if closed > 0.0 {
+            v.canvas_static("jaws", size) { c => jaws(mut c, size, closed) }
+        }
+    }
+}
+
+/// The length of each tooth, in points. The two long ones of the upper jaw are the fangs.
+const UPPER: [f32; 5] = [7.0, 15.0, 7.0, 15.0, 7.0]
+const LOWER: [f32; 4] = [9.0, 12.0, 9.0, 9.0]
+
+/// The jaws have the color of the bar, so they leave the button bitten. Closed, they cover it.
+priv fn jaws(mut c: ui.canvas.Ctx, size: ui.Size, closed: f32) {
+    let ink = color(SURFACE)
+    let whole = ui.Rect { x: 0.0, y: 0.0, w: size.w, h: size.h }
+    c.set_clip(whole)
+    if closed >= 1.0 {
+        block(mut c, whole, ink)
+        return
+    }
+    // The gums meet in the middle when the jaws are closed.
+    let gum = size.h / 2.0 - (1.0 - closed) * (size.h / 2.0 + 6.0)
+    block(mut c, ui.Rect { x: 0.0, y: gum - size.h, w: size.w, h: size.h }, ink)
+    block(mut c, ui.Rect { x: 0.0, y: size.h - gum, w: size.w, h: size.h }, ink)
+    let wide = size.w / 5.0
+    for i in 0..5 {
+        tooth(mut c, i.to_f32() * wide, wide, gum, gum + UPPER[i], ink)
+    }
+    for i in 0..4 {
+        tooth(mut c, (i.to_f32() + 0.5) * wide, wide, size.h - gum, size.h - gum - LOWER[i], ink)
+    }
+}
+
+/// A triangle from the gum, at `base`, to its tip.
+priv fn tooth(mut c: ui.canvas.Ctx, x: f32, wide: f32, base: f32, tip: f32, ink: ui.Color) {
+    let a = ui.canvas.Pt.new(x, base)
+    let b = ui.canvas.Pt.new(x + wide, base)
+    c.tri_solid(a, b, ui.canvas.Pt.new(x + wide / 2.0, tip), ink, ui.engine.TRI_SHARP_AB)
+}
+
+priv fn block(mut c: ui.canvas.Ctx, r: ui.Rect, ink: ui.Color) {
+    let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    let a = ui.canvas.Pt.new(r.x, r.y)
+    let b = ui.canvas.Pt.new(r.x + r.w, r.y)
+    let p = ui.canvas.Pt.new(r.x + r.w, r.y + r.h)
+    let d = ui.canvas.Pt.new(r.x, r.y + r.h)
+    c.tri_solid(a, b, p, ink, sharp)
+    c.tri_solid(a, p, d, ink, sharp)
+}
+
+/// Shows `status` from its first step.
+pub fn notify(mut s: State, status: Status) {
+    s.status = status
+    s.age = 0
+}
+
+/// How many ticks a status lasts.
+priv fn lifetime(status: Status) -> u64 {
+    match status {
+        .None => 0,
+        .Copied => 30,
+        .Saved => 50,
+        .CopyFailed | .SaveFailed | .MissingGlyph => 80,
+    }
+}
+
+/// How much of the way in the toast is, from 0 to 1, in steps.
+priv fn toast_shown(s: State) -> f32 {
+    let left = lifetime(s.status) - std.num.min(s.age, lifetime(s.status))
+    let steps = std.num.min(std.num.min(s.age + 1, left), SLIDE)
+    steps.to_f32() / SLIDE.to_f32()
+}
+
+/// The notice at the bottom of the mat: a panel with a red label and a few words. A copy has
+/// none, because its button tells it.
+priv fn toast(s: State, mut v: ui.View<Msg>, size: ui.Size) {
+    let text = strings(s.lang)
+    let (tag, content) = match s.status {
+        .None | .Copied => return,
+        .Saved => (text.saved_tag.clone(), text.saved.clone()),
+        .CopyFailed => (text.failed_tag.clone(), text.copy_failed.clone()),
+        .SaveFailed => (text.failed_tag.clone(), text.save_failed.clone()),
+        .MissingGlyph => (text.failed_tag.clone(), text.missing_glyph.clone()),
+    }
+    let bold = font_of(s.faces.bold, 12.0)
+    let tag_w = v.measure_text(tag, bold).ceil() + 18.0
+    let top = std.num.max(size.h - (TOAST_H + TOAST_GAP) * toast_shown(s), 0.0)
+    let none = ui.Insets {}
+    v.col("toast", ui.Box { w: .Fixed { pt: size.w }, align: .Center, pad: ui.Insets { top: top } }) { mut v =>
+        let panel = v.style(ui.Style { bg: .Some(color(SURFACE)), border: .Some(color(LINE)), border_w: 1.0, radius: 2.0 })
+        v.row("panel", ui.Box { w: .Hug, h: .Fixed { pt: TOAST_H }, gap: 10.0, align: .Center, pad: ui.Insets { left: 8.0, right: 14.0 }, style: panel }) { mut v =>
+            v.stack("tag", ui.Box { w: .Fixed { pt: tag_w }, h: .Fixed { pt: TAG_H } }) { mut v =>
+                let shape = bitemark.core.label_outline(tag_w.to_i64(), TAG_H.to_i64(), 0)
+                let corner = ui.canvas.Pt.new(0.0, 0.0)
+                let corners = [point(shape[0], corner, 1.0), point(shape[1], corner, 1.0), point(shape[2], corner, 1.0),
+                    point(shape[3], corner, 1.0), point(shape[4], corner, 1.0), point(shape[5], corner, 1.0)]
+                v.canvas_static("shape", ui.Size { w: tag_w, h: TAG_H }) { c => red_label(mut c, corners) }
+                v.row("pad", ui.Box { w: .Fixed { pt: tag_w }, h: .Fixed { pt: TAG_H }, align: .Center, pad: ui.Insets { left: 9.0 } }) { mut v =>
+                    v.text("text", tag, v.style(ui.Style { pad: none, color: .Some(color(bitemark.core.INK)), font: bold }))
+                }
+            }
+            v.text("text", content, v.style(ui.Style { pad: none, color: .Some(color(TEXT)), font: font_of(s.faces.regular, 12.0) }))
+            v.describe_live_polite()
+        }
     }
 }
 
 /// A font of the window. The faces the window already has are not asked for explicitly.
 priv fn font_of(face: u8, size: f32) -> ui.Font {
     ui.Font { face: face, size_pt: size, explicit_face: face != 0u8 && face != ui.FACE_BOLD }
-}
-
-priv fn notice(s: State, mut v: ui.View<Msg>) {
-    let text = strings(s.lang)
-    let (content, ink) = match s.status {
-        .None => ("", GOOD),
-        .Copied => (text.copied.clone(), GOOD),
-        .Saved => (text.saved.clone(), GOOD),
-        .CopyFailed => (text.copy_failed.clone(), ACTION),
-        .SaveFailed => (text.save_failed.clone(), ACTION),
-        .MissingGlyph => (text.missing_glyph.clone(), ACTION),
-    }
-    let st = v.style(ui.Style { pad: ui.Insets { left: 4.0, right: 4.0 }, color: .Some(color(ink)), font: font_of(s.faces.regular, 12.0) })
-    v.text("status", content, st)
 }
 
 priv fn button_style(mut v: ui.View<Msg>, face: u8, ink: bitemark.core.Rgb, fill: bitemark.core.Rgb, hover: bitemark.core.Rgb, pressed: bitemark.core.Rgb) -> ui.StyleId {
@@ -196,6 +329,7 @@ priv fn button_style(mut v: ui.View<Msg>, face: u8, ink: bitemark.core.Rgb, fill
         pressed_bg: .Some(color(pressed)),
         color: .Some(color(ink)),
         font: font_of(face, 13.0),
+        text_align: .Some(.Center),
     })
 }
 
@@ -217,7 +351,7 @@ priv fn tool(s: State, mut v: ui.View<Msg>, key: str, icon: Icon, label: str, se
             }
         }
         if selected {
-            v.col("mark", ui.Box { pad: ui.Insets { top: 32.0 } }) { mut v =>
+            v.col("mark", ui.Box { pad: ui.Insets { top: 36.0 } }) { mut v =>
                 let red = v.style(ui.Style { bg: .Some(color(bitemark.core.RED)) })
                 v.rect("line", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 3.0 }, style: red })
             }
@@ -231,7 +365,6 @@ priv fn mat(s: State, mut v: ui.View<Msg>) {
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("mat", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: clip }) { mut v =>
         dots(s, mut v, size)
-        canvas(s, mut v, origin, size)
         v.col("shot", ui.Box { pad: ui.Insets { left: origin.x, top: origin.y } }) { mut v =>
             v.image("image", ui.Size { w: s.w, h: s.h }, s.image)
         }
@@ -273,6 +406,7 @@ priv fn mat(s: State, mut v: ui.View<Msg>) {
             .Some(Msg.Drag { kind: ev.kind, from: from, to: to })
         }
         if s.typing is .Some(typing) { field(s, mut v, typing, origin, size) }
+        toast(s, mut v, size)
     }
 }
 
@@ -315,9 +449,12 @@ priv fn field(s: State, mut v: ui.View<Msg>, typing: Typing, origin: ui.canvas.P
     let top = std.num.max(origin.y + typing.at.y.to_f32() * s.scale + FIELD_DY, 0.0)
     let st = v.style(field_style(s.faces))
     let width = std.num.max(size.w - left, 0.0)
-    let label = strings(s.lang).text
+    let name = strings(s.lang).text
     v.col("typing", ui.Box { pad: ui.Insets { left: left, top: top } }) { mut v =>
-        v.field("draft", label, typing.text, ui.FieldSpec { w: .Fixed { pt: width }, h: .Fixed { pt: FIELD_H }, style: st }) { move t => Msg.Typed(move t) }
+        // An empty field draws its label as a hint, and it would come out of the red label. So the
+        // name goes apart, only for screen readers.
+        v.field("draft", "", typing.text, ui.FieldSpec { w: .Fixed { pt: width }, h: .Fixed { pt: FIELD_H }, style: st }) { move t => Msg.Typed(move t) }
+        v.describe_label(name)
     }
 }
 
@@ -355,7 +492,7 @@ priv fn dot_pixels(density: f32) -> (Vec<u8>, u64) {
             let across = (x / times) % CELL
             let down = (y / times) % CELL
             let dot = (across == 7 || across == 8) && (down == 7 || down == 8)
-            let ink = if dot { RAISED } else { BACKGROUND }
+            let ink = if dot { bitemark.core.DOT } else { bitemark.core.GROUND }
             let at = (y * side + x) * 4
             out[at] = ink.r
             out[at + 1] = ink.g
@@ -433,20 +570,6 @@ priv fn live_canvas(s: State) -> bitemark.core.Rect {
     if only.annotations.is_empty() { return done }
     // Each side grows on its own, so both canvases together are the canvas of all of it.
     joined(done, bitemark.core.canvas_of(wide, high, only))
-}
-
-/// The backdrop of what the export will have around the capture, if anything.
-priv fn canvas(s: State, mut v: ui.View<Msg>, origin: ui.canvas.Pt, size: ui.Size) {
-    let area = live_canvas(s)
-    if area.w <= (s.w / s.scale).round().to_i64() && area.h <= (s.h / s.scale).round().to_i64() { return }
-    let left = std.num.max(origin.x + area.x.to_f32() * s.scale, 0.0)
-    let top = std.num.max(origin.y + area.y.to_f32() * s.scale, 0.0)
-    let right = std.num.min(origin.x + (area.x + area.w).to_f32() * s.scale, size.w)
-    let bottom = std.num.min(origin.y + (area.y + area.h).to_f32() * s.scale, size.h)
-    let fill = v.style(ui.Style { bg: .Some(color(CANVAS)) })
-    v.col("canvas", ui.Box { pad: ui.Insets { left: left, top: top } }) { mut v =>
-        v.rect("fill", ui.Box { w: .Fixed { pt: right - left }, h: .Fixed { pt: bottom - top }, style: fill })
-    }
 }
 
 priv fn paint(mut c: ui.canvas.Ctx, a: bitemark.core.Annotation, origin: ui.canvas.Pt, scale: f32) {
@@ -559,6 +682,10 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             confirm(mut s)
             s.request = .Save
         }
+        Msg.Tick => {
+            s.age += 1
+            if s.age >= lifetime(s.status) { s.status = .None }
+        }
     }
 }
 
@@ -602,7 +729,7 @@ priv fn typed(mut s: State, move content: str) {
         }
     }
     if !known {
-        s.status = .MissingGlyph
+        notify(mut s, .MissingGlyph)
         s.typing = .Some(move typing)
         return
     }

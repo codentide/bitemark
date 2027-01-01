@@ -85,7 +85,7 @@ Decidido por Marco al probar M0:
 - El texto se escribe sobre la imagen, donde se hizo clic. Enter confirma y Escape cancela.
 - La captura va pegada a los bordes de la ventana y, si es más chica, centrada sobre un fondo a cuadros
   (M1a los cambia por puntos).
-- Lo que se dibuja o escribe fuera de la captura agranda el PNG, en gris muy oscuro (`#1c1c1e`).
+- Lo que se dibuja o escribe fuera de la captura agranda el PNG, en gris muy oscuro (`#1c1c1e`; M1a lo cambia por los puntos).
 - Tipografía: Arial Bold del sistema. M1a la cambia por JetBrains Mono.
 
 Decidido al construir:
@@ -124,8 +124,13 @@ Decidido por Marco:
 
 - Flecha fina de cuerpo parejo, en lugar de la cola fina de M1.
 - El texto es una etiqueta roja con letra casi negra, con cuatro cortes que se alternan.
-- Fondo de puntos, y un borde alrededor de lo que sale en el PNG. Ni los puntos ni el borde se exportan.
-- JetBrains Mono en la barra y en las etiquetas, e íconos Phosphor Bold. Guardar PNG va primero y Copiar al final, en rojo.
+- Fondo de puntos, y un borde alrededor de lo que sale en el PNG. Lo que el PNG crece lleva los mismos puntos, en el
+  mismo lugar que en la ventana. El borde no se exporta.
+- La barra mide 52, la altura de la barra unificada de macOS: así los botones de la ventana quedan centrados con las herramientas.
+- Al copiar, unas mandíbulas muerden el botón, que pasa a decir Copiado. Guardar y los errores se avisan abajo, con una etiqueta roja.
+  Todo se mueve por pasos, sin fundidos, y se va solo.
+- La ventana mide al menos 840 por 500: a una captura baja le queda lugar arriba y abajo, y a una angosta, a los costados.
+- JetBrains Mono en la barra y en las etiquetas, e íconos Phosphor Bold. Guardar va primero, como botón secundario, y Copiar al final, en rojo.
 
 Decidido al construir:
 
@@ -139,7 +144,7 @@ Se verifica:
 1. Los checks de M1 siguen en verde.
 2. La flecha tiene cuerpo parejo y cabeza simétrica, igual en pantalla y en el PNG.
 3. El rojo sale de una sola constante: 220, 34, 60.
-4. La barra coincide con el mock aprobado y entra completa a 680 de ancho.
+4. La barra parte del mock aprobado, con los cambios que pidió Marco al probarla, y entra completa.
 5. El texto sale como etiqueta roja, respeta lo que se escribió y coincide en pantalla y en el PNG.
 
 Lo prueba Marco: anotar una captura clara, una oscura y una con rojo, y pegarlas en otra app.

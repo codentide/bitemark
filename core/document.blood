@@ -19,6 +19,14 @@ pub const RED: Rgb = Rgb { r: 220, g: 34, b: 60 }
 /// The letters of a text, on its red label.
 pub const INK: Rgb = Rgb { r: 13, g: 13, b: 13 }
 
+/// What surrounds the capture, in the window and in a grown canvas, and the dots on it.
+pub const GROUND: Rgb = Rgb { r: 13, g: 13, b: 13 }
+pub const DOT: Rgb = Rgb { r: 35, g: 33, b: 30 }
+
+/// The grid of the dots, in image pixels: `cell` from one to the next, and a corner of a cell.
+/// Each dot takes the middle eighth of its cell.
+@derive(Copy, Eq) pub struct Grid { pub cell: f64 = 16.0, pub x: f64 = 0.0, pub y: f64 = 0.0 }
+
 /// `width` is the stroke width in image pixels. `Frame` is a box: `line` holds two
 /// opposite corners, in any order. In a `Text`, `at` is the top left corner of its label,
 /// `px` the font size in image pixels, and `w` and `h` what `text_size` gave.
@@ -34,6 +42,7 @@ pub struct Document {
     pub room: Rect = Rect {},
     /// The air left around what is outside the capture.
     pub pad: i64 = 0,
+    pub grid: Grid = Grid {},
 }
 
 pub fn Document.add(mut d: Document, move a: Annotation) { d.annotations.push(move a) }

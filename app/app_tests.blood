@@ -20,16 +20,16 @@ priv fn pending(request: Request) -> State {
     state
 }
 
-/// A window of 680 by 420 over a capture of `w` by `h` pixels. With the default capture of
-/// 160 by 136 at scale 1 its top left corner is at 260, 164 of the window.
+/// A window of 680 by 428 over a capture of `w` by `h` pixels. With the default capture of
+/// 160 by 136 at scale 1 its top left corner is at 260, 172 of the window.
 priv fn opened(w: f32 = 160.0, h: f32 = 136.0, scale: f32 = 1.0) -> State {
     let state = State { w: w * scale, h: h * scale, scale: scale }
-    resize_window(mut state, ui.Size { w: 680.0, h: 420.0 })
+    resize_window(mut state, ui.Size { w: 680.0, h: 428.0 })
     state
 }
 
 priv fn scene() -> ui.Scene<Msg> {
-    let w = ui.Scene.open<Msg>(1024u64, 680.0, 420.0)
+    let w = ui.Scene.open<Msg>(1024u64, 680.0, 428.0)
     w.prefer(.Instant)
     w
 }
@@ -69,11 +69,11 @@ test "two arrows and a box stay in order" {
     let state = opened()
     let w = scene()
     ready(mut w, state)
-    swipe(mut w, mut state, 270.0, 174.0, 320.0, 204.0)
-    swipe(mut w, mut state, 280.0, 254.0, 330.0, 214.0)
+    swipe(mut w, mut state, 270.0, 182.0, 320.0, 212.0)
+    swipe(mut w, mut state, 280.0, 262.0, 330.0, 222.0)
     click(mut w, mut state, "frame")
     assert state.tool == .Frame
-    swipe(mut w, mut state, 300.0, 184.0, 360.0, 244.0)
+    swipe(mut w, mut state, 300.0, 192.0, 360.0, 252.0)
     assert state.doc.annotations.len() == 3
     assert state.doc.annotations[0] == arrow_of(line(10, 10, 60, 40), 7)
     assert state.doc.annotations[1] == arrow_of(line(20, 90, 70, 50), 7)
@@ -88,8 +88,8 @@ test "a click or a jitter of 3 points adds nothing and keeps the status" {
     state.status = .Copied
     let w = scene()
     ready(mut w, state)
-    swipe(mut w, mut state, 300.0, 200.0, 300.0, 200.0)
-    swipe(mut w, mut state, 300.0, 200.0, 303.0, 200.0)
+    swipe(mut w, mut state, 300.0, 208.0, 300.0, 208.0)
+    swipe(mut w, mut state, 300.0, 208.0, 303.0, 208.0)
     assert state.doc.annotations.is_empty()
     assert state.draft.is_none()
     assert state.status == .Copied
@@ -100,12 +100,12 @@ test "a drag back to its start adds nothing" {
     state.status = .Copied
     let w = scene()
     ready(mut w, state)
-    send(mut w, mut state, .Down { x: 300.0, y: 200.0 })
-    send(mut w, mut state, .Move { x: 400.0, y: 250.0 })
+    send(mut w, mut state, .Down { x: 300.0, y: 208.0 })
+    send(mut w, mut state, .Move { x: 400.0, y: 258.0 })
     assert state.draft.is_some()
     assert state.status == .None
-    send(mut w, mut state, .Move { x: 300.0, y: 200.0 })
-    send(mut w, mut state, .Up { x: 300.0, y: 200.0 })
+    send(mut w, mut state, .Move { x: 300.0, y: 208.0 })
+    send(mut w, mut state, .Up { x: 300.0, y: 208.0 })
     assert state.doc.annotations.is_empty()
     assert state.draft.is_none()
 }
@@ -114,8 +114,8 @@ test "a cancel drops the draft" {
     let state = opened()
     let w = scene()
     ready(mut w, state)
-    send(mut w, mut state, .Down { x: 300.0, y: 200.0 })
-    send(mut w, mut state, .Move { x: 400.0, y: 250.0 })
+    send(mut w, mut state, .Down { x: 300.0, y: 208.0 })
+    send(mut w, mut state, .Move { x: 400.0, y: 258.0 })
     state.status = .Saved
     send(mut w, mut state, .Cancel)
     assert state.draft.is_none()
@@ -127,7 +127,7 @@ test "a drag from left of the capture gives negative pixels and a wider canvas" 
     let state = opened()
     let w = scene()
     ready(mut w, state)
-    swipe(mut w, mut state, 200.0, 200.0, 300.0, 200.0)
+    swipe(mut w, mut state, 200.0, 208.0, 300.0, 208.0)
     assert state.doc.annotations[0] == arrow_of(line(-60, 36, 40, 36), 7)
     let canvas = bitemark.core.canvas_of(160, 136, state.doc)
     assert canvas.x < -60
@@ -138,23 +138,20 @@ test "a draft already widens the canvas on screen" {
     let state = opened()
     let w = scene()
     ready(mut w, state)
-    send(mut w, mut state, .Down { x: 200.0, y: 200.0 })
-    send(mut w, mut state, .Move { x: 300.0, y: 200.0 })
+    send(mut w, mut state, .Down { x: 200.0, y: 208.0 })
+    send(mut w, mut state, .Move { x: 300.0, y: 208.0 })
     assert live_canvas(state).x < -60
     w.invalidate()
     ready(mut w, state)
-    let .Some(r) = w.rect_of(ui.key("root").child("mat").child("canvas").child("fill")) else {
-        assert false
-        return
-    }
-    assert r.x < 200.0
+    // The border moves with it, and around it there is only the mat.
+    assert border_rects(state)[2].x < 200.0
 }
 
 test "a capture larger than the mat keeps the canvas at its size" {
     let state = opened(1100.0, 619.0)
     let w = scene()
     ready(mut w, state)
-    swipe(mut w, mut state, 0.0, 44.0, 200.0, 200.0)
+    swipe(mut w, mut state, 0.0, 52.0, 200.0, 208.0)
     assert state.doc.annotations.len() == 1
     assert bitemark.core.canvas_of(1100, 619, state.doc) == bitemark.core.Rect { w: 1100, h: 619 }
 }
@@ -164,7 +161,7 @@ test "at scale 0.5 a drag gives image pixels" {
     let state = opened(800.0, 400.0, 0.5)
     let w = scene()
     ready(mut w, state)
-    swipe(mut w, mut state, 190.0, 172.0, 290.0, 222.0)
+    swipe(mut w, mut state, 190.0, 180.0, 290.0, 230.0)
     assert state.doc.annotations[0] == arrow_of(line(100, 80, 300, 180), 14)
 }
 
@@ -172,8 +169,8 @@ test "undo removes the last annotation with the button and the key" {
     let state = opened()
     let w = scene()
     ready(mut w, state)
-    swipe(mut w, mut state, 270.0, 174.0, 320.0, 204.0)
-    swipe(mut w, mut state, 280.0, 254.0, 330.0, 214.0)
+    swipe(mut w, mut state, 270.0, 182.0, 320.0, 212.0)
+    swipe(mut w, mut state, 280.0, 262.0, 330.0, 222.0)
     state.status = .Saved
     click(mut w, mut state, "undo")
     assert state.doc.annotations.len() == 1
@@ -193,12 +190,12 @@ test "a larger window gives more room and a smaller one does not take it away" {
     assert mat_origin(state) == ui.canvas.Pt.new(260.0, 120.0)
     assert state.doc.room == bitemark.core.Rect { x: -260, y: -120, w: 680, h: 376 }
     assert state.doc.pad == 12
-    resize_window(mut state, ui.Size { w: 880.0, h: 520.0 })
+    resize_window(mut state, ui.Size { w: 880.0, h: 528.0 })
     let larger = bitemark.core.Rect { x: -360, y: -170, w: 880, h: 476 }
     assert state.doc.room == larger
-    resize_window(mut state, ui.Size { w: 680.0, h: 420.0 })
+    resize_window(mut state, ui.Size { w: 680.0, h: 428.0 })
     assert state.doc.room == larger
-    assert state.win == ui.Size { w: 680.0, h: 420.0 }
+    assert state.win == ui.Size { w: 680.0, h: 428.0 }
 }
 
 test "a screen that is not 2x starts the room over" {
@@ -209,14 +206,14 @@ test "a screen that is not 2x starts the room over" {
     assert state.doc.room == bitemark.core.Rect { w: 1100, h: 619 }
 }
 
-test "the window holds the capture and is never smaller than 680 by 420" {
+test "the window holds the capture and is never smaller than 840 by 500" {
     let state = State {}
     fit(mut state, 160, 136, 2.0)
-    assert window_size(state) == ui.Size { w: 680.0, h: 420.0 }
+    assert window_size(state) == ui.Size { w: 840.0, h: 500.0 }
     fit(mut state, 1920, 1080, 2.0)
-    assert window_size(state) == ui.Size { w: 960.0, h: 584.0 }
+    assert window_size(state) == ui.Size { w: 960.0, h: 592.0 }
     fit(mut state, 1170, 2532, 2.0)
-    assert window_size(state) == ui.Size { w: 680.0, h: 724.0 }
+    assert window_size(state) == ui.Size { w: 840.0, h: 732.0 }
 }
 
 test "only Spanish tags give Spanish" {
@@ -343,7 +340,7 @@ test "a click, a word and Enter add a text at that point" {
         state.status = .Copied
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 300.0, 200.0)
+        write_at(mut w, mut state, 300.0, 208.0)
         assert origin_of(state) == bitemark.core.Point { x: 26, y: 13 }
         assert state.status == .Copied
         write(mut w, mut state, "ñandú")
@@ -367,11 +364,11 @@ test "Escape and Enter with only spaces add no text" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 300.0, 200.0)
+        write_at(mut w, mut state, 300.0, 208.0)
         write(mut w, mut state, "abc")
         press(mut w, mut state, .Escape)
         assert state.typing.is_none()
-        write_at(mut w, mut state, 300.0, 200.0)
+        write_at(mut w, mut state, 300.0, 208.0)
         write(mut w, mut state, "   ")
         press(mut w, mut state, .Enter)
         assert state.typing.is_none()
@@ -386,9 +383,9 @@ test "a click elsewhere and a tool change confirm the text" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 300.0, 200.0)
+        write_at(mut w, mut state, 300.0, 208.0)
         write(mut w, mut state, "one")
-        write_at(mut w, mut state, 300.0, 300.0)
+        write_at(mut w, mut state, 300.0, 308.0)
         assert state.doc.annotations.len() == 1
         assert typing_of(state) == ""
         assert origin_of(state) == bitemark.core.Point { x: 26, y: 113 }
@@ -411,7 +408,7 @@ test "the Undo button drops the text being written and keeps the document" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 300.0, 200.0)
+        write_at(mut w, mut state, 300.0, 208.0)
         write(mut w, mut state, "abc")
         click(mut w, mut state, "undo")
         assert state.typing.is_none()
@@ -426,7 +423,7 @@ test "a text right of the capture widens the canvas while writing" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 460.0, 200.0)
+        write_at(mut w, mut state, 460.0, 208.0)
         write(mut w, mut state, "abc")
         assert live_canvas(state).w > 160
         press(mut w, mut state, .Enter)
@@ -443,7 +440,7 @@ test "a long text stops at the right edge of the mat, also in the field" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 560.0, 200.0)
+        write_at(mut w, mut state, 560.0, 208.0)
         let kept: u64 = 0
         for _ in 0..20 {
             write(mut w, mut state, "A")
@@ -468,7 +465,7 @@ test "a click near the bottom and right edges keeps the caret inside" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 679.0, 419.0)
+        write_at(mut w, mut state, 679.0, 427.0)
         assert origin_of(state) == bitemark.core.Point { x: 366, y: 210 }
     }
 }
@@ -480,9 +477,9 @@ test "a release outside the mat and a drag add nothing" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        swipe(mut w, mut state, 300.0, 200.0, 300.0, 10.0)
+        swipe(mut w, mut state, 300.0, 208.0, 300.0, 18.0)
         assert state.typing.is_none()
-        swipe(mut w, mut state, 300.0, 200.0, 400.0, 250.0)
+        swipe(mut w, mut state, 300.0, 208.0, 400.0, 258.0)
         assert state.draft.is_none()
         assert state.typing.is_some()
         assert state.doc.annotations.is_empty()
@@ -497,7 +494,7 @@ test "copy while writing exports the label" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 340.0, 220.0)
+        write_at(mut w, mut state, 340.0, 228.0)
         write(mut w, mut state, "abc")
         let .Some(r) = w.rect_of(ui.key("root").child("bar").child("copy")) else {
             assert false
@@ -541,7 +538,7 @@ test "previews follow an undo and a new text" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 300.0, 200.0)
+        write_at(mut w, mut state, 300.0, 208.0)
         write(mut w, mut state, "one")
         press(mut w, mut state, .Enter)
         // Drawn before the previews are matched.
@@ -552,7 +549,7 @@ test "previews follow an undo and a new text" {
         assert same.keep == 1 && same.release.is_empty() && same.fresh.is_empty()
 
         command_z(mut w, mut state)
-        write_at(mut w, mut state, 300.0, 200.0)
+        write_at(mut w, mut state, 300.0, 208.0)
         write(mut w, mut state, "two")
         press(mut w, mut state, .Enter)
         // The old image is not shown for the new text.
@@ -572,7 +569,7 @@ test "previews follow an undo and a new text" {
 test "a text left of the capture keeps its place after the window shrinks" {
     let state = opened()
     resize_window(mut state, ui.Size { w: 880.0, h: 520.0 })
-    resize_window(mut state, ui.Size { w: 680.0, h: 420.0 })
+    resize_window(mut state, ui.Size { w: 680.0, h: 428.0 })
     // Starts 300 points left of the capture, past the left edge of the mat.
     let at = bitemark.core.Point { x: -300, y: 20 }
     state.doc.add(bitemark.core.Annotation.Text { at: at, text: "abc", px: 28, w: 60, h: 34 })
@@ -583,7 +580,7 @@ test "a text left of the capture keeps its place after the window shrinks" {
         return
     }
     assert r.x == mat_origin(state).x - 300.0
-    assert r.y == 44.0 + mat_origin(state).y + 20.0
+    assert r.y == BAR_H + mat_origin(state).y + 20.0
     assert r.w == 60.0 && r.h == 34.0
 }
 
@@ -594,7 +591,7 @@ test "a character the font lacks is refused with a notice" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 300.0, 200.0)
+        write_at(mut w, mut state, 300.0, 208.0)
         write(mut w, mut state, "ok")
         for content in ["👍", "日本"] {
             write(mut w, mut state, content)
@@ -615,11 +612,11 @@ test "a text left past the edge by a smaller window can still be shortened" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 560.0, 200.0)
+        write_at(mut w, mut state, 560.0, 208.0)
         write(mut w, mut state, "AAA")
         assert typing_of(state) == "AAA"
         // The edge of the mat moves to 330, left of where even two letters end.
-        resize_window(mut state, ui.Size { w: 500.0, h: 420.0 })
+        resize_window(mut state, ui.Size { w: 500.0, h: 428.0 })
         ready(mut w, state)
         press(mut w, mut state, .Backspace)
         assert typing_of(state) == "AA"
@@ -632,7 +629,7 @@ test "a text left past the edge by a smaller window can still be shortened" {
 
 /// Registers `fonts` in an offscreen window, which shows nothing.
 priv fn register_offscreen(mut s: State, fonts: bitemark.platform.Fonts) needs { ui.WindowHost } {
-    let win = ui.Window.open(680.0, 420.0, "x", .Dark, ui.SurfaceMode.Headless {})
+    let win = ui.Window.open(680.0, 428.0, "x", .Dark, ui.SurfaceMode.Headless {})
     defer win.close()
     assert win.is_open()
     register(mut s, mut win, fonts)
@@ -692,28 +689,80 @@ test "Save and then Copy close the toolbar" {
     let save = bar_rect(mut w, "save")
     let copy = bar_rect(mut w, "copy")
     assert save.h == 28.0 && copy.h == 28.0
-    assert save.y == 8.0 && copy.y == 8.0
-    assert save.x + save.w + 4.0 == copy.x
-    assert copy.x + copy.w == 670.0
+    assert save.y == 12.0 && copy.y == 12.0
+    assert save.x + save.w + 8.0 == copy.x
+    assert copy.x + copy.w == 660.0
 }
 
-test "the longest notice of each language fits at 680" {
+test "the texts of the Copy button fit in its fixed width" {
     for lang in [Lang.En, Lang.Es] {
-        let state = opened()
-        state.lang = lang
-        // Any bytes give the Text button.
-        state.font = bitemark.platform.Font { path: "x", bytes: [1u8] }
-        let w = scene()
-        ready(mut w, state)
-        let undo = bar_rect(mut w, "undo")
         let text = strings(lang)
-        let longest = std.num.max(mono_w(text.missing_glyph, 12.0), mono_w(text.saved, 12.0))
-        let save = mono_w(text.save, 13.0) + 24.0
-        let copy = mono_w(text.copy, 13.0) + 24.0
-        let notice_x = 670.0 - copy - 4.0 - save - 4.0 - (longest + 8.0)
-        // The free space between them has no width but keeps its two gaps.
-        assert notice_x >= undo.x + undo.w + 8.0
+        assert mono_w(text.copy, 13.0) + 16.0 <= COPY_W
+        assert mono_w(text.copied, 13.0) + 16.0 <= COPY_W
     }
+}
+
+test "a copy closes the jaws in steps, keeps them closed a moment and opens them" {
+    let state = State { status: .Copied }
+    let third: f32 = 1.0 / 3.0
+    for (age, expected) in [(0u64, third), (1, 2.0 * third), (2, 1.0), (3, 1.0), (4, 2.0 * third), (5, third), (6, 0.0), (29, 0.0)] {
+        state.age = age
+        assert close_to(bite(state), expected)
+    }
+    // Only a copy bites.
+    state.status = .Saved
+    state.age = 1
+    assert bite(state) == 0.0
+}
+
+priv fn toast_rect(mut w: ui.Scene<Msg>, s: State) -> Option<ui.Rect> {
+    w.invalidate()
+    ready(mut w, s)
+    w.rect_of(ui.key("root").child("mat").child("toast").child("panel"))
+}
+
+test "a save shows a toast at the bottom, which leaves by itself" {
+    let state = opened()
+    let w = scene()
+    assert toast_rect(mut w, state).is_none()
+    notify(mut state, .Saved)
+    // The mat ends at 428. The toast comes in and leaves by thirds of its 56 points.
+    for i in 0..50u64 {
+        let .Some(r) = toast_rect(mut w, state) else {
+            assert false
+            return
+        }
+        let thirds: u64 = if i == 0 || i == 49 { 1 } else if i == 1 || i == 48 { 2 } else { 3 }
+        assert close_to(r.y, 428.0 - 56.0 * thirds.to_f32() / 3.0)
+        assert close_to(r.x + r.w / 2.0, 340.0)
+        send_msg(mut state, Msg.Tick)
+    }
+    assert state.status == .None
+    assert toast_rect(mut w, state).is_none()
+}
+
+test "a copy tells it in its button and a new status starts over" {
+    let state = opened()
+    let w = scene()
+    notify(mut state, .Copied)
+    assert toast_rect(mut w, state).is_none()
+    for _ in 0..10 {
+        send_msg(mut state, Msg.Tick)
+    }
+    assert state.age == 10
+    notify(mut state, .CopyFailed)
+    assert state.age == 0
+    assert toast_rect(mut w, state).is_some()
+    notify(mut state, .Copied)
+    for _ in 0..30 {
+        send_msg(mut state, Msg.Tick)
+    }
+    assert state.status == .None
+}
+
+priv fn send_msg(mut s: State, move msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, move msg, mut cmds)
 }
 
 test "a tool centers its icon and the active one has a line at the bottom of the toolbar" {
@@ -722,18 +771,18 @@ test "a tool centers its icon and the active one has a line at the bottom of the
     let w = scene()
     ready(mut w, state)
     let tool = bar_rect(mut w, "arrow")
-    assert tool == ui.Rect { x: 84.0, y: 8.0, w: 32.0, h: 28.0 }
+    assert tool == ui.Rect { x: 96.0, y: 12.0, w: 32.0, h: 28.0 }
     let arrow = ui.key("root").child("bar").child("arrow")
     let .Some(icon) = w.rect_of(arrow.child("pad").child("icon")) else {
         assert false
         return
     }
-    assert icon == ui.Rect { x: 92.0, y: 14.0, w: 16.0, h: 16.0 }
+    assert icon == ui.Rect { x: 104.0, y: 18.0, w: 16.0, h: 16.0 }
     let .Some(mark) = w.rect_of(arrow.child("mark").child("line")) else {
         assert false
         return
     }
-    assert mark == ui.Rect { x: 84.0, y: 40.0, w: 32.0, h: 3.0 }
+    assert mark == ui.Rect { x: 96.0, y: 48.0, w: 32.0, h: 3.0 }
     assert w.rect_of(ui.key("root").child("bar").child("frame").child("mark").child("line")).is_none()
 }
 
@@ -847,12 +896,12 @@ test "the field and the label share their place" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 300.0, 200.0)
+        write_at(mut w, mut state, 300.0, 208.0)
         write(mut w, mut state, "abc")
         let field = field_rect(mut w, state)
         // The caret is on the pointer, and the field half a point above the label, as measured.
         assert field.x == 300.0
-        assert field.y == 44.0 + 120.0 + 13.0 - 0.5
+        assert field.y == BAR_H + 120.0 + 13.0 - 0.5
         assert field.h == 46.0
         // The first cut, at 26, 13 of the capture, which is at 260, 120 of the mat.
         let corners = corners_of(state)
@@ -874,10 +923,10 @@ test "the label being written takes the cut after the texts of the document" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 300.0, 200.0)
+        write_at(mut w, mut state, 300.0, 208.0)
         write(mut w, mut state, "one")
         press(mut w, mut state, .Enter)
-        write_at(mut w, mut state, 300.0, 300.0)
+        write_at(mut w, mut state, 300.0, 308.0)
         // The second cut starts 2 24ths of the height to the right, and half of one down.
         let corners = corners_of(state)
         assert close_to(corners[0].x, 260.0 + 26.0 + 2.0 * 46.0 / 24.0)
@@ -893,7 +942,7 @@ test "a blank text shows its label and does not grow the canvas" {
         let w = scene()
         ready(mut w, state)
         assert !has_label(mut w, state)
-        write_at(mut w, mut state, 470.0, 200.0)
+        write_at(mut w, mut state, 470.0, 208.0)
         assert has_label(mut w, state)
         assert live_canvas(state) == bitemark.core.Rect { w: 160, h: 136 }
         write(mut w, mut state, "  ")
@@ -904,6 +953,31 @@ test "a blank text shows its label and does not grow the canvas" {
     }
 }
 
+test "an empty field shows no hint but keeps its name" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 208.0)
+        let id = ui.key("root").child("mat").child("typing").child("draft")
+        let .Some(node) = w.slab.v.decl.find(id) else {
+            assert false
+            return
+        }
+        // A hint would come out of its label, which is as narrow as no text at all.
+        assert w.slab.v.decl.text_len[node.to_u64()] == 0
+        let .Some(sem) = w.a11y.node(id) else {
+            assert false
+            return
+        }
+        let from = sem.label_at.to_u64()
+        let name = std.bytes.of_str(strings(state.lang).text)
+        assert w.a11y.curr.name_bytes()[from..from + sem.label_len.to_u64()] == name.view_of()
+    }
+}
+
 test "a click near the top or left edge keeps the label inside" {
     provide { std.sys.Host } {
         let state = opened()
@@ -911,14 +985,14 @@ test "a click near the top or left edge keeps the label inside" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        // 5 points below the top of the mat, which starts at 44 of the window.
-        write_at(mut w, mut state, 300.0, 49.0)
+        // 5 points below the top of the mat, which starts at 52 of the window.
+        write_at(mut w, mut state, 300.0, 57.0)
         assert origin_of(state) == bitemark.core.Point { x: 26, y: -119 }
         let top = field_rect(mut w, state)
-        assert top.y - (44.0 + 120.0 - 119.0) == FIELD_DY
+        assert top.y - (BAR_H + 120.0 - 119.0) == FIELD_DY
         press(mut w, mut state, .Escape)
 
-        write_at(mut w, mut state, 2.0, 200.0)
+        write_at(mut w, mut state, 2.0, 208.0)
         assert origin_of(state) == bitemark.core.Point { x: -260, y: 13 }
         assert field_rect(mut w, state).x == 14.0
     }
@@ -932,14 +1006,14 @@ test "the field and the label keep their distance at any scale" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 300.0, 49.0)
+        write_at(mut w, mut state, 300.0, 57.0)
         let origin = mat_origin(state)
         let label_top = origin.y + origin_of(state).y.to_f32() * 0.7
         assert label_top >= -FIELD_DY
-        assert close_to(field_rect(mut w, state).y - 44.0 - label_top, FIELD_DY)
+        assert close_to(field_rect(mut w, state).y - BAR_H - label_top, FIELD_DY)
         press(mut w, mut state, .Escape)
 
-        write_at(mut w, mut state, 300.0, 419.0)
+        write_at(mut w, mut state, 300.0, 427.0)
         if state.typing is .Some(typing) {
             assert origin.y + (typing.at.y + typing.h).to_f32() * 0.7 <= 376.0
         }
@@ -955,7 +1029,7 @@ test "writing at the right edge is refused by the padding" {
         let w = scene()
         ready(mut w, state)
         // The label starts at 286, and the right edge of the mat is at 420.
-        write_at(mut w, mut state, 560.0, 200.0)
+        write_at(mut w, mut state, 560.0, 208.0)
         for _ in 0..8 {
             write(mut w, mut state, "A")
         }
@@ -974,7 +1048,7 @@ test "Enter leaves the size and place that were on screen" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 300.0, 200.0)
+        write_at(mut w, mut state, 300.0, 208.0)
         write(mut w, mut state, "ñandú")
         let corners = corners_of(state)
         press(mut w, mut state, .Enter)
@@ -987,7 +1061,7 @@ test "Enter leaves the size and place that were on screen" {
         // Corners 0, 2 and 4 of the first cut touch the left, right and bottom of the label.
         assert r.x == corners[0].x
         assert r.x + r.w == corners[2].x
-        assert r.y + r.h == 44.0 + corners[4].y
+        assert r.y + r.h == BAR_H + corners[4].y
         assert r.h == 46.0
     }
 }
@@ -1000,7 +1074,7 @@ test "a label at the bottom edge ends where the room does, so the PNG has all of
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 300.0, 419.0)
+        write_at(mut w, mut state, 300.0, 427.0)
         write(mut w, mut state, "a")
         press(mut w, mut state, .Enter)
         let low = state.doc.room.y + state.doc.room.h
@@ -1021,7 +1095,7 @@ test "writing stops where the room ends, right of the capture" {
         let w = scene()
         ready(mut w, state)
         // The label starts at 603: three letters end at 761, past the room and before the mat.
-        write_at(mut w, mut state, 614.5, 200.0)
+        write_at(mut w, mut state, 614.5, 208.0)
         for _ in 0..3 {
             write(mut w, mut state, "A")
         }
@@ -1035,12 +1109,12 @@ test "in a mat too short for a label, its top stays inside" {
     provide { std.sys.Host } {
         // The mat is 16 points high, and so neither the room nor the mat can hold the label.
         let state = State { w: 160.0, h: 20.0 }
-        resize_window(mut state, ui.Size { w: 680.0, h: 60.0 })
+        resize_window(mut state, ui.Size { w: 680.0, h: 68.0 })
         with_font(mut state)?
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 300.0, 52.0)
+        write_at(mut w, mut state, 300.0, 60.0)
         assert state.typing.is_some()
         assert origin_of(state).y == 1
     }
@@ -1054,7 +1128,7 @@ test "a click at the left edge keeps the label inside at any scale" {
         state.tool = .Text
         let w = scene()
         ready(mut w, state)
-        write_at(mut w, mut state, 1.0, 200.0)
+        write_at(mut w, mut state, 1.0, 208.0)
         assert mat_origin(state).x == 232.0
         assert origin_of(state).x == -347
     }
@@ -1073,6 +1147,33 @@ test "on a 2x screen the dots are built with twice the pixels" {
     assert pixels[(14 * 1024 + 14) * 4] == 35 && pixels[(17 * 1024 + 17) * 4] == 35
     assert pixels[(13 * 1024 + 14) * 4] == 13 && pixels[(18 * 1024 + 17) * 4] == 13
     assert pixels[(46 * 1024 + 46) * 4] == 35
+}
+
+test "a grown export has the dots of the mat, where they are on screen" {
+    // On a 2x screen: the mat and the export have the same pixels.
+    for (w, h) in [(160.0f32, 136.0f32), (161.0, 137.0), (455.0, 301.0)] {
+        let state = opened(w, h, 0.5)
+        state.doc.add(arrow_of(line(-150, 20, 40, 60), 14))
+        let source = image.Image { w: w.to_u64().to_u32(), h: h.to_u64().to_u32(), pixels: Vec.filled(w.to_u64() * h.to_u64() * 4, 0) }
+        let canvas = bitemark.core.canvas_of(source.w, source.h, state.doc)
+        let out = bitemark.core.render(source, state.doc, [])?
+        let (mat, side) = dot_pixels(2.0)
+        let origin = mat_origin(state)
+        let left = (origin.x * 2.0).to_i64() + canvas.x
+        let top = (origin.y * 2.0).to_i64() + canvas.y
+        let dotted: u64 = 0
+        for y in 0..out.h.to_u64() {
+            for x in 0..out.w.to_u64() {
+                let at = (y * out.w.to_u64() + x) * 4
+                // The arrow covers some of them: no color of the mat is this red.
+                if out.pixels[at] > out.pixels[at + 1] + 2 { continue }
+                let there = (((top + y.to_i64()).to_u64() % side) * side + (left + x.to_i64()).to_u64() % side) * 4
+                assert out.pixels[at] == mat[there] && out.pixels[at + 1] == mat[there + 1] && out.pixels[at + 2] == mat[there + 2]
+                if out.pixels[at] == 35 { dotted += 1 }
+            }
+        }
+        assert dotted > 300
+    }
 }
 
 test "the dots take the density as a whole number, at least 1" {
@@ -1105,7 +1206,7 @@ test "the uploaded label has the cut of its preview" {
         let state = two_labels()
         with_font(mut state)?
         let font = state.font.bytes.clone()
-        let win = ui.Window.open(680.0, 420.0, "x", .Dark, ui.SurfaceMode.Headless {})
+        let win = ui.Window.open(680.0, 428.0, "x", .Dark, ui.SurfaceMode.Headless {})
         defer win.close()
         refresh(mut state, mut win, match_previews(state), font.view_of())
         assert state.previews.len() == 3

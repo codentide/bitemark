@@ -331,18 +331,24 @@ test "undo gives back the size of the capture" {
     assert out.w == 100 && out.h == 100
 }
 
-test "the grown area is gray and the capture is intact in its new place" {
+test "the grown area is dotted and the capture is intact in its new place" {
     let source = noise(100, 100)
     // The box stays left of the capture, so none of its pixels are painted over.
     let out = render(source, roomy(box_of(-30, 10, -10, 40, 2)), [])?
     assert out.w == 141 && out.h == 100
-    assert rgba_at(out, 0, 0) == [28u8, 28u8, 30u8, 255u8]
-    assert rgba_at(out, 40, 99) == [28u8, 28u8, 30u8, 255u8]
+    assert rgba_at(out, 0, 0) == [13u8, 13u8, 13u8, 255u8]
+    assert rgba_at(out, 40, 99) == [13u8, 13u8, 13u8, 255u8]
+    // The dot of the cell from -16, 0 of the image.
+    assert rgba_at(out, 32, 7) == [35u8, 33u8, 30u8, 255u8]
+    assert rgba_at(out, 33, 8) == [35u8, 33u8, 30u8, 255u8]
+    assert rgba_at(out, 31, 7) == [13u8, 13u8, 13u8, 255u8]
+    assert rgba_at(out, 34, 8) == [13u8, 13u8, 13u8, 255u8]
+    assert rgba_at(out, 32, 9) == [13u8, 13u8, 13u8, 255u8]
     assert red_at(out, 10, 10)
     for y in 0..100u64 {
         for x in 0..100u64 {
-            // The one transparent pixel of the source shows the gray.
-            let kept = if x == 0 && y == 0 { [28u8, 28u8, 30u8, 255u8] } else { rgba_at(source, x, y) }
+            // The one transparent pixel of the source shows the ground.
+            let kept = if x == 0 && y == 0 { [13u8, 13u8, 13u8, 255u8] } else { rgba_at(source, x, y) }
             assert rgba_at(out, x + 41, y) == kept
         }
     }
@@ -354,7 +360,7 @@ test "the capture moves down and right when the canvas grows up and left" {
     assert out.w == 120 && out.h == 130
     for y in 0..100u64 {
         for x in 0..100u64 {
-            let kept = if x == 0 && y == 0 { [28u8, 28u8, 30u8, 255u8] } else { rgba_at(source, x, y) }
+            let kept = if x == 0 && y == 0 { [13u8, 13u8, 13u8, 255u8] } else { rgba_at(source, x, y) }
             assert rgba_at(out, x + 20, y + 30) == kept
         }
     }
@@ -495,15 +501,15 @@ test "the bounds of a text are its place and size, and the canvas grows with one
     assert canvas_of(100, 100, roomy(label(95, 95, 15, 12))) == Rect { x: 0, y: 0, w: 120, h: 117 }
 }
 
-test "a grown canvas is gray behind the transparent pixels of the capture" {
+test "a grown canvas is solid behind the transparent pixels of the capture" {
     let source = solid(100, 100, 255)
     // White at half and at no alpha.
     source.pixels[3] = 128
     source.pixels[7] = 0
     let out = render(source, roomy(box_of(-30, 10, -10, 40, 2)), [])?
-    // Half white over the gray, mixed in linear light: worked out apart from this code.
-    assert rgba_at(out, 41, 0) == [189u8, 189u8, 189u8, 255u8]
-    assert rgba_at(out, 42, 0) == [28u8, 28u8, 30u8, 255u8]
+    // Half white over the ground, mixed in linear light: worked out apart from this code.
+    assert rgba_at(out, 41, 0) == [188u8, 188u8, 188u8, 255u8]
+    assert rgba_at(out, 42, 0) == [13u8, 13u8, 13u8, 255u8]
     assert rgba_at(out, 43, 0) == [255u8, 255u8, 255u8, 255u8]
     // Without growing, the capture keeps its alpha.
     assert render(source, Document {}, [])?.pixels == source.pixels
@@ -606,5 +612,32 @@ test "the label colors hold the mix of every coverage" {
     assert colors.len() == 256
     for cover in 0..256u64 {
         assert colors[cover] == mixed(cover.to_u8(), light.view_of())
+    }
+}
+
+test "the dots have one size even when the cell is not a whole number of pixels" {
+    // A capture shown smaller than its size: 16 points are 43.2 pixels.
+    let dots = dotted_at(-500, 1000, 43.2, -7.5)
+    let run: u64 = 0
+    let found: u64 = 0
+    for i in 0..1000u64 {
+        if dots[i] { run += 1 } else {
+            if run > 0 {
+                assert run == 5
+                found += 1
+            }
+            run = 0
+        }
+    }
+    assert found == 23
+    // The one of the cell that starts at -7.5 begins 18.9 pixels later.
+    assert !dots[510] && dots[511] && dots[515] && !dots[516]
+}
+
+test "a grid without room for its dots has none" {
+    for cell in [0.0f64, -4.0, 1.0, std.f64.NAN] {
+        for dot in dotted_at(-10, 50, cell, 0.0) {
+            assert !dot
+        }
     }
 }

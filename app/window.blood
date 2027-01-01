@@ -2,8 +2,9 @@ namespace bitemark.app
 
 const MAX_W: f32 = 1100.0
 const MAX_H: f32 = 680.0
-const MIN_W: f32 = 680.0
-const MIN_H: f32 = 420.0
+// A small capture gets room around it for what goes outside.
+const MIN_W: f32 = 840.0
+const MIN_H: f32 = 500.0
 const OUT: str = "annotated.png"
 
 priv fn copy(s: State, source: image.Image, font: [u8]) -> Status needs { ui.desktop.Host } {
@@ -35,8 +36,8 @@ priv fn save(s: State, source: image.Image, font: [u8]) -> Status needs { std.sy
 pub fn perform(mut s: State, source: image.Image, font: [u8]) needs { std.sys.Fs, ui.desktop.Host } {
     match s.request {
         .None => {}
-        .Copy => s.status = copy(s, source, font),
-        .Save => s.status = save(s, source, font),
+        .Copy => notify(mut s, copy(s, source, font)),
+        .Save => notify(mut s, save(s, source, font)),
     }
     s.request = .None
 }
@@ -140,8 +141,9 @@ pub fn run(source: image.Image, lang: Lang, fonts: bitemark.platform.Fonts) need
             mut state,
             { s, shell =>
                 let size = window_size(s)
-                let spec = ui.app.WindowSpec { kind: .Standard { initial_size: size, min: .Some(size) }, capacity: 1024 }
+                let spec = ui.app.WindowSpec { kind: .Standard { initial_size: size, min: .Some(size), toolbar: .Unified {} }, capacity: 1024 }
                 shell.window_with(ui.app.MAIN, "Bitemark", spec)
+                if s.status != .None { shell.every("tick", std.time.millis(TICK_MS), Msg.Tick) }
             },
             { _, s, v => draw(s, mut v) },
             on,

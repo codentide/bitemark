@@ -85,6 +85,13 @@ are added when the milestone is verified.
 - `ui.Stack` ignores vertical alignment, and `Insets` cannot be negative: -1 counts as 0.
 - An uploaded image is stretched to the size in points it is shown at. Build it at that size times the density of the
   screen, or it is blurred at 2x.
+- `WindowKind.Standard { toolbar: .Unified {} }` makes the title bar 52 points high and centers the window buttons in it, at
+  26. Without it they stay at 15. It also rounds the corners of the window more. It is only read when the window opens.
+- A repeating timer is declared each turn: `shell.every("tick", std.time.millis(60), Msg.Tick)` inside the `shell` closure of
+  `runner.next`, only while it is needed. It stops when a turn does not declare it.
+- The text of a `button_box` with a fixed width goes to the left: center it with `text_align: .Some(.Center)` in its style.
+- `v.field` draws its label as a hint while it is empty. To name it only for screen readers, pass `""` and then call
+  `v.describe_label(name)`.
 - `ui.Window.open(..., ui.SurfaceMode.Headless {})` registers fonts without showing a window.
 - `ui.Window.read_pixels` reads the frame of a real window, also with the screen locked, when `screencapture` fails.
 - Ligatures: register a font with `calt=0`, or `->` looks different in a field than when drawn with `text.font`.
