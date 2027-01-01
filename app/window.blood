@@ -93,17 +93,23 @@ priv fn register(mut s: State, mut win: ui.Window, fonts: bitemark.platform.Font
     if add_face(mut win, regular, fonts.regular, 0u8) { s.faces.regular = regular }
 }
 
-/// The image of a text, or none if it cannot be painted.
-priv fn upload_text(mut win: ui.Window, a: bitemark.core.Annotation, font: [u8]) -> ui.ImageId needs { ui.WindowHost } {
+/// The label that `preview` shows for `a`, or none for what is not a text or cannot be painted.
+priv fn preview_bitmap(a: bitemark.core.Annotation, preview: Preview, font: [u8]) -> Option<bitemark.core.Bitmap> {
     match a {
         .Text { text: content, px, w, h, .. } => {
-            let bitmap = bitemark.core.text_bitmap(font, content, px, w, h) catch {
-                bitemark.core.TextError { .. } => return ui.ImageId { raw: 0 },
+            let bitmap = bitemark.core.text_bitmap(font, content, px, w, h, preview.cut) catch {
+                bitemark.core.TextError { .. } => return .None,
             }
-            win.upload_image(bitmap.pixels.view_of(), bitmap.w, bitmap.h)
+            .Some(move bitmap)
         }
-        .Arrow { .. } | .Frame { .. } => ui.ImageId { raw: 0 },
+        .Arrow { .. } | .Frame { .. } => .None,
     }
+}
+
+/// The image of the label of a text, or none.
+priv fn upload_text(mut win: ui.Window, a: bitemark.core.Annotation, preview: Preview, font: [u8]) -> ui.ImageId needs { ui.WindowHost } {
+    let .Some(bitmap) = preview_bitmap(a, preview, font) else { return ui.ImageId { raw: 0 } }
+    win.upload_image(bitmap.pixels.view_of(), bitmap.w, bitmap.h)
 }
 
 /// Releases and uploads what `stale` says.
@@ -116,8 +122,8 @@ priv fn refresh(mut s: State, mut win: ui.Window, move stale: Stale, font: [u8])
     }
     for preview in stale.fresh {
         let i = s.previews.len()
-        let id = upload_text(mut win, s.doc.annotations[i], font)
-        s.previews.push(Preview { text: preview.text.clone(), px: preview.px, id: id })
+        let id = upload_text(mut win, s.doc.annotations[i], preview, font)
+        s.previews.push(Preview { text: preview.text.clone(), px: preview.px, cut: preview.cut, id: id })
     }
 }
 
@@ -142,15 +148,15 @@ pub fn run(source: image.Image, lang: Lang, fonts: bitemark.platform.Fonts) need
         )
         if !running { break }
         if !uploaded {
-            let dots = dot_pixels()
             let _ = runner.with_window(ui.app.MAIN) { win =>
                 state.image = win.upload_image(source.pixels.view_of(), source.w.to_u64(), source.h.to_u64())
-                state.dots = win.upload_image(dots.view_of(), TILE, TILE)
                 register(mut state, mut win, fonts)
                 let density: f32 = 2.0
                 if win.window_display() is .Some(display) {
                     if display.scale > 0.0 { density = display.scale }
                 }
+                let (dots, side) = dot_pixels(density)
+                state.dots = win.upload_image(dots.view_of(), side, side)
                 upload_icons(mut state, mut win, density)
                 if density != 2.0 {
                     fit(mut state, source.w, source.h, density)

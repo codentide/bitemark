@@ -11,14 +11,14 @@ pub fn render(source: image.Image, doc: Document, font: [u8]) -> image.Image fai
     if h > 0 && w > image.MAX_RASTER_PIXELS / h { fail svg.Error.LimitExceeded }
     let light = linear_light()
     let out = backdrop(source, canvas, light.view_of())
-    for annotation in doc.annotations {
-        match annotation {
+    for i in 0..doc.annotations.len() {
+        match doc.annotations[i] {
             .Arrow { line, width } => paint_arrow(mut out, canvas, arrow_outline(line, width), light.view_of())?,
             .Frame { line, width } => paint_frame(mut out, canvas, frame_sides(line, width)),
             .Text { at, text: content, px, w, h } => {
                 let area = overlap(text_bounds(at, w, h), canvas)
                 if !is_empty(area) {
-                    paint_text(mut out, canvas, area, at, text_bitmap(font, content, px, w, h)?, light.view_of())
+                    paint_text(mut out, canvas, area, at, text_bitmap(font, content, px, w, h, cut_at(doc, i))?, light.view_of())
                 }
             }
         }
@@ -111,7 +111,7 @@ priv fn paint_arrow(mut target: image.Image, canvas: Rect, outline: [Vertex; 7],
     for y in 0..h {
         for x in 0..w {
             // Only the coverage is taken from the mask: its colors are premultiplied.
-            blend(mut target.pixels, ((top + y) * stride + left + x) * 4, mask.pixels[(y * w + x) * 4 + 3], light)
+            blend(mut target.pixels, ((top + y) * stride + left + x) * 4, RED, mask.pixels[(y * w + x) * 4 + 3], light)
         }
     }
 }
@@ -124,8 +124,8 @@ priv fn paint_text(mut target: image.Image, canvas: Rect, area: Rect, at: Point,
         for x in area.x..area.x + area.w {
             let from = (((y - at.y) * row + x - at.x) * 4).to_u64()
             let to = (((y - canvas.y) * stride + x - canvas.x) * 4).to_u64()
-            // The bitmap has the color that `blend` paints, so only its alpha is needed.
-            blend(mut target.pixels, to, bitmap.pixels[from + 3], light)
+            let ink = Rgb { r: bitmap.pixels[from], g: bitmap.pixels[from + 1], b: bitmap.pixels[from + 2] }
+            blend(mut target.pixels, to, ink, bitmap.pixels[from + 3], light)
         }
     }
 }
@@ -146,15 +146,15 @@ priv fn srgb(light: f64) -> u8 {
     std.f64.clamp(v * 255.0, 0.0, 255.0).round().to_u64().to_u8()
 }
 
-/// Source-over for straight alpha: the arrow color with `alpha` over the pixel at `at`. It mixes
+/// Source-over for straight alpha: `ink` with `alpha` over the pixel at `at`. It mixes
 /// in linear light, as the window does, with `light` from `linear_light`.
-priv fn blend(mut pixels: Vec<u8>, at: u64, alpha: u8, light: [f64]) {
+priv fn blend(mut pixels: Vec<u8>, at: u64, ink: Rgb, alpha: u8, light: [f64]) {
     if alpha == 0 { return }
     // Most pixels of a shape are solid: they need no math.
     if alpha == 255 {
-        pixels[at] = RED.r
-        pixels[at + 1] = RED.g
-        pixels[at + 2] = RED.b
+        pixels[at] = ink.r
+        pixels[at + 1] = ink.g
+        pixels[at + 2] = ink.b
         pixels[at + 3] = 255
         return
     }
@@ -164,8 +164,8 @@ priv fn blend(mut pixels: Vec<u8>, at: u64, alpha: u8, light: [f64]) {
     let total = over + under
     let top = over.to_f64() / total.to_f64()
     let bottom = under.to_f64() / total.to_f64()
-    pixels[at] = srgb(light[RED.r.to_u64()] * top + light[pixels[at].to_u64()] * bottom)
-    pixels[at + 1] = srgb(light[RED.g.to_u64()] * top + light[pixels[at + 1].to_u64()] * bottom)
-    pixels[at + 2] = srgb(light[RED.b.to_u64()] * top + light[pixels[at + 2].to_u64()] * bottom)
+    pixels[at] = srgb(light[ink.r.to_u64()] * top + light[pixels[at].to_u64()] * bottom)
+    pixels[at + 1] = srgb(light[ink.g.to_u64()] * top + light[pixels[at + 1].to_u64()] * bottom)
+    pixels[at + 2] = srgb(light[ink.b.to_u64()] * top + light[pixels[at + 2].to_u64()] * bottom)
     pixels[at + 3] = ((total + 127) / 255).to_u8()
 }

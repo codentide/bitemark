@@ -3,13 +3,16 @@ namespace bitemark.core
 /// The font could not be read, or the text could not be painted with it.
 @derive(Copy) pub struct TextError {}
 
-/// Straight RGBA. Every pixel has the color of the text, also the clear ones.
+/// Straight RGBA.
 pub struct Bitmap { pub w: u64, pub h: u64, pub pixels: Vec<u8> }
 
-/// Room left at each side of a text: letters such as `j` reach left of the pen.
-pub fn text_margin(px: i64) -> i64 { (limited(px) + 15) / 16 }
+/// The padding of the label at each side of its letters.
+pub fn text_margin(px: i64) -> i64 { (limited(px) + 1) / 2 }
 
-/// The size of the bitmap that holds `content` at a font size of `px` image pixels.
+/// The padding of the label above and below its letters.
+pub fn text_rise(px: i64) -> i64 { (limited(px) + 3) / 7 }
+
+/// The size of the label that holds `content` at a font size of `px` image pixels.
 pub fn text_size(font: [u8], content: str, px: i64) -> (i64, i64) fails { TextError } {
     if px < 1 { fail TextError {} }
     try {
@@ -21,7 +24,7 @@ pub fn text_size(font: [u8], content: str, px: i64) -> (i64, i64) fails { TextEr
             advance += face.advance_width(glyph_of(face, ch)).to_f64() * k
         }
         let height = (metrics.ascent - metrics.descent).to_f64()
-        (advance.ceil().to_i64() + 1 + 2 * text_margin(px), height.ceil().to_i64() + 1)
+        (advance.ceil().to_i64() + 1 + 2 * text_margin(px), height.ceil().to_i64() + 1 + 2 * text_rise(px))
     } catch { text.font.Error { .. } => fail TextError {} }
 }
 
@@ -36,9 +39,10 @@ pub fn has_glyphs(font: [u8], content: str) -> bool fails { TextError } {
     } catch { text.font.Error { .. } => fail TextError {} }
 }
 
-/// Paints `content` into a bitmap of `w` by `h` pixels, each at least 1. What does not fit is cut.
+/// Paints the label of a text into a bitmap of `w` by `h` pixels, each at least 1: the red
+/// shape that `cut` chooses, with `content` in `INK`. What does not fit is cut.
 /// The window and the export both draw a text with this, so they cannot differ.
-pub fn text_bitmap(font: [u8], content: str, px: i64, w: i64, h: i64) -> Bitmap fails { TextError } {
+pub fn text_bitmap(font: [u8], content: str, px: i64, w: i64, h: i64, cut: u64) -> Bitmap fails { TextError } {
     if px < 1 { fail TextError {} }
     let wide = std.num.max(w, 1).to_u64()
     let high = std.num.max(h, 1).to_u64()
@@ -47,29 +51,69 @@ pub fn text_bitmap(font: [u8], content: str, px: i64, w: i64, h: i64) -> Bitmap 
         let metrics = face.line_metrics(limited(px).to_f32())?
         let k = units_to_pixels(face, px)
         let outlines = text.font.Scratch.new()
-        let sink = GlyphSink { path: svg.path_buf_new(256), x: text_margin(px).to_f64(), y: metrics.ascent.to_f64(), k: k }
+        let baseline = text_rise(px).to_f64() + metrics.ascent.to_f64()
+        let sink = GlyphSink { path: svg.path_buf_new(256), x: text_margin(px).to_f64(), y: baseline, k: k }
         for ch in content.chars() {
             let glyph = glyph_of(face, ch)
             face.outline_into(glyph, mut outlines, mut sink)?
             sink.x += face.advance_width(glyph).to_f64() * k
         }
         // The canvas refuses absurd sizes, so it goes before anything else is sized by them.
-        let canvas = svg.canvas_try_new(wide, high)?
+        let shape = svg.canvas_try_new(wide, high)?
+        let letters = svg.canvas_try_new(wide, high)?
         let scratch = svg.raster_scratch_new(wide, high)
-        svg.raster_fill_solid(mut canvas, sink.path, svg.tf_identity(), .NonZero, svg.pack_premul_rgba(svg.rgba(RED.r, RED.g, RED.b, 255)), mut scratch)
-        let surface = svg.canvas_into_surface(move canvas)
-        let pixels = std.mem.take(mut surface.pixels)
-        // The window interpolates straight alpha, so a clear pixel without the color would darken the
-        // edges of a scaled text. It also undoes the rounding of faint pixels by the rasterizer.
+        let solid = svg.pack_premul_rgba(svg.rgba(RED.r, RED.g, RED.b, 255))
+        svg.raster_fill_solid(mut shape, label_path(wide, high, cut), svg.tf_identity(), .NonZero, solid, mut scratch)
+        svg.raster_fill_solid(mut letters, sink.path, svg.tf_identity(), .NonZero, solid, mut scratch)
+
+        let colors = label_colors(linear_light().view_of())
+        let pixels: Vec<u8> = Vec.filled(wide * high * 4, 0)
         for i in 0..wide * high {
-            pixels[i * 4] = RED.r
-            pixels[i * 4 + 1] = RED.g
-            pixels[i * 4 + 2] = RED.b
+            // Only the coverage is taken from the masks: their colors are premultiplied.
+            let alpha = shape.pixels[i * 4 + 3]
+            // Clear pixels are red: the window interpolates straight alpha, so another color would show
+            // at the edges of a scaled label.
+            let ink = if alpha == 0 { RED } else { colors[letters.pixels[i * 4 + 3].to_u64()] }
+            pixels[i * 4] = ink.r
+            pixels[i * 4 + 1] = ink.g
+            pixels[i * 4 + 2] = ink.b
+            pixels[i * 4 + 3] = alpha
         }
         Bitmap { w: wide, h: high, pixels: pixels }
     } catch {
         text.font.Error { .. } => fail TextError {},
         svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => fail TextError {},
+    }
+}
+
+priv fn label_path(w: u64, h: u64, cut: u64) -> svg.PathBuf {
+    let outline = label_outline(w.to_i64(), h.to_i64(), cut)
+    let path = svg.path_buf_new(16)
+    path.move_to(outline[0].x, outline[0].y)
+    for i in 1..6 {
+        path.line_to(outline[i].x, outline[i].y)
+    }
+    path.close()
+    path
+}
+
+/// The mix of each coverage of the letters, worked out once: per pixel it is far too slow.
+priv fn label_colors(light: [f64]) -> Vec<Rgb> {
+    let colors: Vec<Rgb> = Vec.with_capacity(256)
+    for cover in 0..256u64 {
+        colors.push(mixed(cover.to_u8(), light))
+    }
+    colors
+}
+
+/// The color of the label where the letters cover `cover` of a pixel, mixed in linear light.
+priv fn mixed(cover: u8, light: [f64]) -> Rgb {
+    let top = cover.to_f64() / 255.0
+    let bottom = 1.0 - top
+    Rgb {
+        r: srgb(light[INK.r.to_u64()] * top + light[RED.r.to_u64()] * bottom),
+        g: srgb(light[INK.g.to_u64()] * top + light[RED.g.to_u64()] * bottom),
+        b: srgb(light[INK.b.to_u64()] * top + light[RED.b.to_u64()] * bottom),
     }
 }
 

@@ -24,8 +24,9 @@ namespace bitemark.app
 /// The text being written: `at`, `w` and `h` as in `Annotation.Text`.
 pub struct Typing { pub at: bitemark.core.Point, pub text: str, pub w: i64, pub h: i64 }
 
-/// The image that shows the text of one annotation. Empty for one that is not a text.
-pub struct Preview { pub text: str, pub px: i64, pub id: ui.ImageId }
+/// The image that shows the text of one annotation, with the label that `cut` chooses. Empty for
+/// one that is not a text.
+pub struct Preview { pub text: str, pub px: i64, pub cut: u64, pub id: ui.ImageId }
 
 /// What makes `previews` match the annotations: the ones from `keep` on give way to `fresh`,
 /// whose images are not uploaded yet, after releasing the images in `release`.
@@ -62,7 +63,7 @@ pub struct State {
 const BAR_H: f32 = 44.0
 /// The line that closes the bar, part of its height.
 const EDGE_H: f32 = 1.0
-/// Distance between the dots of the mat, and side of the image that holds them.
+/// Distance between the dots of the mat, and side of the image that holds them, both in points.
 const CELL: u64 = 16
 const TILE: u64 = 512
 
@@ -72,7 +73,10 @@ const MIN_DRAG: f32 = 8.0
 
 /// Font size and height of the text field, in window points.
 const TEXT_PT: f32 = 28.0
-const FIELD_H: f32 = 34.0
+const FIELD_H: f32 = 46.0
+/// From the top of the label to the top of the field, in window points. It lines up the letters
+/// of the field with the ones of the label, so nothing moves when a text is confirmed.
+const FIELD_DY: f32 = -0.5
 
 priv fn is_drag(s: State, line: bitemark.core.Line) -> bool {
     let dx = (line.to.x - line.from.x).to_f32() * s.scale
@@ -250,6 +254,10 @@ priv fn mat(s: State, mut v: ui.View<Msg>) {
         if s.draft is .Some(draft) {
             v.canvas_static("draft", size) { c => paint(mut c, draft, origin, s.scale) }
         }
+        if s.typing is .Some(typing) {
+            let corners = label_corners(s, typing)
+            v.canvas_static("label", size) { c => red_label(mut c, corners) }
+        }
         v.rect("hit", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } })
         let scale = s.scale
         let writes = s.tool == .Text
@@ -282,14 +290,11 @@ priv fn word(mut v: ui.View<Msg>, key: str, x: f32, y: f32, size: ui.Size, image
     v.col(key, box) { mut v => v.image("image", size, image) }
 }
 
-/// The text field, placed so that the text does not move when it is confirmed.
-priv fn field(s: State, mut v: ui.View<Msg>, typing: Typing, origin: ui.canvas.Pt, size: ui.Size) {
-    let margin = bitemark.core.text_margin(text_px(s))
-    let left = std.num.max(origin.x + (typing.at.x + margin).to_f32() * s.scale, 0.0)
-    let top = std.num.max(origin.y + typing.at.y.to_f32() * s.scale - 2.0, 0.0)
-    let red = color(bitemark.core.RED)
+/// Bare letters over the label, in its ink and its face.
+priv fn field_style(faces: Faces) -> ui.Style {
+    let ink = color(bitemark.core.INK)
     let none = Option.Some(ui.Color.clear())
-    let st = v.style(ui.Style {
+    ui.Style {
         pad: ui.Insets {},
         bg: none,
         hover_bg: none,
@@ -297,10 +302,18 @@ priv fn field(s: State, mut v: ui.View<Msg>, typing: Typing, origin: ui.canvas.P
         border: none,
         hover_border: none,
         pressed_border: none,
-        color: .Some(red),
-        caret_ink: .Some(red),
-        font: ui.Font { face: ui.FACE_USER, size_pt: TEXT_PT, explicit_face: true },
-    })
+        color: .Some(ink),
+        caret_ink: .Some(ink),
+        font: font_of(faces.bold, TEXT_PT),
+    }
+}
+
+/// The text field, placed so that the text does not move when it is confirmed.
+priv fn field(s: State, mut v: ui.View<Msg>, typing: Typing, origin: ui.canvas.Pt, size: ui.Size) {
+    let margin = bitemark.core.text_margin(text_px(s))
+    let left = std.num.max(origin.x + (typing.at.x + margin).to_f32() * s.scale, 0.0)
+    let top = std.num.max(origin.y + typing.at.y.to_f32() * s.scale + FIELD_DY, 0.0)
+    let st = v.style(field_style(s.faces))
     let width = std.num.max(size.w - left, 0.0)
     let label = strings(s.lang).text
     v.col("typing", ui.Box { pad: ui.Insets { left: left, top: top } }) { mut v =>
@@ -330,22 +343,26 @@ priv fn dots(s: State, mut v: ui.View<Msg>, size: ui.Size) {
     }
 }
 
-/// Straight RGBA pixels of the dotted image: a dot of 2 by 2 in the middle of each cell.
-priv fn dot_pixels() -> Vec<u8> {
-    let out: Vec<u8> = Vec.filled(TILE * TILE * 4, 255)
-    for y in 0..TILE {
-        for x in 0..TILE {
-            let across = x % CELL
-            let down = y % CELL
+/// Straight RGBA pixels of the dotted image, and its side, for a screen with `density` pixels per
+/// point: a dot of 2 by 2 in the middle of each cell, both multiplied by the density as a whole
+/// number, so the image stays sharp at `TILE` points.
+priv fn dot_pixels(density: f32) -> (Vec<u8>, u64) {
+    let times = std.num.max(density.round(), 1.0).to_u64()
+    let side = TILE * times
+    let out: Vec<u8> = Vec.filled(side * side * 4, 255)
+    for y in 0..side {
+        for x in 0..side {
+            let across = (x / times) % CELL
+            let down = (y / times) % CELL
             let dot = (across == 7 || across == 8) && (down == 7 || down == 8)
             let ink = if dot { RAISED } else { BACKGROUND }
-            let at = (y * TILE + x) * 4
+            let at = (y * side + x) * 4
             out[at] = ink.r
             out[at + 1] = ink.g
             out[at + 2] = ink.b
         }
     }
-    out
+    (out, side)
 }
 
 /// The four sides (top, bottom, left, right) of a line of 1 point around the capture, or around
@@ -474,6 +491,39 @@ priv fn arrow(mut c: ui.canvas.Ctx, outline: [bitemark.core.Vertex; 7], origin: 
     tri(mut c, n2, tip, b2, ui.engine.TRI_SHARP_AB)
 }
 
+/// The corners of the label of the text being written, in points of the mat: the place, size and
+/// cut that it will have when confirmed.
+priv fn label_corners(s: State, typing: Typing) -> [ui.canvas.Pt; 6] {
+    let cut = bitemark.core.cut_at(s.doc, s.doc.annotations.len())
+    let outline = bitemark.core.label_outline(typing.w, typing.h, cut)
+    let origin = mat_origin(s)
+    let at = ui.canvas.Pt.new(origin.x + typing.at.x.to_f32() * s.scale, origin.y + typing.at.y.to_f32() * s.scale)
+    [
+        point(outline[0], at, s.scale),
+        point(outline[1], at, s.scale),
+        point(outline[2], at, s.scale),
+        point(outline[3], at, s.scale),
+        point(outline[4], at, s.scale),
+        point(outline[5], at, s.scale),
+    ]
+}
+
+/// The triangles of a label, all from corner 1, which sees every other one: the corners of each,
+/// and its sides inside the label. As in `arrow`, only the sides on the outline are smoothed.
+const LABEL_TRIS: [(u64, u64, u64, u32); 4] = [
+    (1, 2, 3, ui.engine.TRI_SHARP_CA),
+    (1, 3, 4, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA),
+    (1, 4, 5, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA),
+    (1, 5, 0, ui.engine.TRI_SHARP_AB),
+]
+
+priv fn red_label(mut c: ui.canvas.Ctx, p: [ui.canvas.Pt; 6]) {
+    for i in 0..4 {
+        let (a, b, d, sharp) = LABEL_TRIS[i]
+        tri(mut c, p[a], p[b], p[d], sharp)
+    }
+}
+
 priv fn point(v: bitemark.core.Vertex, origin: ui.canvas.Pt, scale: f32) -> ui.canvas.Pt {
     ui.canvas.Pt.new(origin.x + v.x.to_f32() * scale, origin.y + v.y.to_f32() * scale)
 }
@@ -517,14 +567,26 @@ priv fn place(mut s: State, x: f32, y: f32, mut cmds: ui.Cmds<Msg>) {
     confirm(mut s)
     let px = text_px(s)
     let margin = bitemark.core.text_margin(px)
-    let size = mat_size(s)
-    let left = std.num.clamp(x, margin.to_f32() * s.scale, size.w - 40.0)
-    let top = std.num.clamp(y - 15.0, 2.0, size.h - FIELD_H)
-    let caret = to_image(left, top, size, mat_origin(s), s.scale)
     let (w, h) = bitemark.core.text_size(s.font.bytes.view_of(), "", px) catch {
         bitemark.core.TextError { .. } => return,
     }
-    let at = bitemark.core.Point { x: caret.x - margin, y: caret.y }
+    let size = mat_size(s)
+    let origin = mat_origin(s)
+    let left = std.num.clamp(x, margin.to_f32() * s.scale, size.w - 40.0)
+    // The label is centered on the pointer. The field goes `FIELD_DY` from its top, and the
+    // padding that places it cannot be negative.
+    let highest = std.num.max(0.0, -FIELD_DY)
+    // Not `clamp`: in a very short mat the limits cross, and then the top one wins.
+    let top = std.num.max(std.num.min(y - FIELD_H / 2.0, size.h - h.to_f32() * s.scale), highest)
+    let caret = to_image(left, top, size, origin, s.scale)
+    // Rounding down to a whole image pixel must not take the label past the left or top limit.
+    let floored_x = caret.x - margin
+    let at_x = if origin.x + floored_x.to_f32() * s.scale < 0.0 { (-origin.x / s.scale).ceil().to_i64() } else { floored_x }
+    // The export cuts the label where the room ends, which can be a little before the mat.
+    let floored_y = std.num.min(caret.y, s.doc.room.y + s.doc.room.h - h)
+    // The top limit goes last, so it wins over the bottom one.
+    let at_y = if origin.y + floored_y.to_f32() * s.scale < highest { ((highest - origin.y) / s.scale).ceil().to_i64() } else { floored_y }
+    let at = bitemark.core.Point { x: at_x, y: at_y }
     s.typing = .Some(Typing { at: at, text: "", w: w, h: h })
     cmds.focus(ui.key("root").child("mat").child("typing").child("draft"))
 }
@@ -550,7 +612,9 @@ priv fn typed(mut s: State, move content: str) {
             return
         }
     }
-    let edge = ((mat_size(s).w - mat_origin(s).x) / s.scale).floor().to_i64()
+    // The export cuts the label where the room ends, which can be a little before the mat.
+    let mat_edge = ((mat_size(s).w - mat_origin(s).x) / s.scale).floor().to_i64()
+    let edge = std.num.min(mat_edge, s.doc.room.x + s.doc.room.w)
     // A window that shrank can leave the text past the edge: it must still be able to get shorter.
     if typing.at.x + w > edge && w > typing.w {
         s.typing = .Some(move typing)
@@ -573,7 +637,7 @@ priv fn confirm(mut s: State) {
 pub fn match_previews(s: State) -> Stale {
     let keep: u64 = 0
     while keep < s.previews.len() && keep < s.doc.annotations.len() {
-        let wanted = preview_of(s.doc.annotations[keep])
+        let wanted = preview_of(s.doc.annotations[keep], bitemark.core.cut_at(s.doc, keep))
         if s.previews[keep].px != wanted.px || s.previews[keep].text != wanted.text { break }
         keep += 1
     }
@@ -583,16 +647,16 @@ pub fn match_previews(s: State) -> Stale {
     }
     let fresh: Vec<Preview> = []
     for i in keep..s.doc.annotations.len() {
-        fresh.push(preview_of(s.doc.annotations[i]))
+        fresh.push(preview_of(s.doc.annotations[i], bitemark.core.cut_at(s.doc, i)))
     }
     Stale { keep: keep, release: move release, fresh: move fresh }
 }
 
 /// The preview that `a` needs, with no image yet.
-priv fn preview_of(a: bitemark.core.Annotation) -> Preview {
+priv fn preview_of(a: bitemark.core.Annotation, cut: u64) -> Preview {
     match a {
-        .Text { text: content, px, .. } => Preview { text: content.clone(), px: px, id: ui.ImageId { raw: 0 } },
-        .Arrow { .. } | .Frame { .. } => Preview { text: "", px: 0, id: ui.ImageId { raw: 0 } },
+        .Text { text: content, px, .. } => Preview { text: content.clone(), px: px, cut: cut, id: ui.ImageId { raw: 0 } },
+        .Arrow { .. } | .Frame { .. } => Preview { text: "", px: 0, cut: cut, id: ui.ImageId { raw: 0 } },
     }
 }
 

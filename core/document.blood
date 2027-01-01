@@ -16,8 +16,11 @@ namespace bitemark.core
 /// The red of the brand, which every annotation takes.
 pub const RED: Rgb = Rgb { r: 220, g: 34, b: 60 }
 
+/// The letters of a text, on its red label.
+pub const INK: Rgb = Rgb { r: 13, g: 13, b: 13 }
+
 /// `width` is the stroke width in image pixels. `Frame` is a box: `line` holds two
-/// opposite corners, in any order. In a `Text`, `at` is the top left corner of its bitmap,
+/// opposite corners, in any order. In a `Text`, `at` is the top left corner of its label,
 /// `px` the font size in image pixels, and `w` and `h` what `text_size` gave.
 @derive(Eq) pub enum Annotation {
     Arrow { line: Line, width: i64 },
@@ -75,6 +78,36 @@ pub fn arrow_outline(line: Line, width: i64) -> [Vertex; 7] {
 /// The point at `d` along `dir` from `from`, and `side` pixels to its side.
 priv fn along(from: Vertex, dir: Vertex, d: f64, side: f64) -> Vertex {
     Vertex { x: from.x + dir.x * d - dir.y * side, y: from.y + dir.y * d + dir.x * side }
+}
+
+/// The corners of the label of a text, clockwise from the top left, from the top left corner
+/// of its `w` by `h`. `cut` chooses one of four slightly irregular shapes.
+pub fn label_outline(w: i64, h: i64, cut: u64) -> [Vertex; 6] {
+    // Each corner is (p, y, dx): `p` is a part of the width, and `y` and `dx` count 24ths of the height.
+    let shape: [(f64, f64, f64); 6] = match cut % 4 {
+        0 => [(0.0, 2.0, 0.0), (0.34, 0.5, 0.0), (1.0, 1.5, 0.0), (1.0, 23.0, -2.0), (0.61, 24.0, 0.0), (0.0, 22.5, 1.5)],
+        1 => [(0.0, 0.5, 2.0), (0.58, 1.5, 0.0), (1.0, 0.0, -1.0), (1.0, 22.0, 0.0), (0.4, 23.5, 0.0), (0.0, 24.0, 0.0)],
+        2 => [(0.0, 1.0, 0.5), (0.72, 0.0, 0.0), (1.0, 1.5, -2.5), (1.0, 24.0, 0.0), (0.28, 22.5, 0.0), (0.0, 23.5, 0.0)],
+        _ => [(0.0, 0.0, 1.5), (0.45, 1.0, 0.0), (1.0, 0.5, 0.0), (1.0, 23.5, -1.5), (0.66, 22.5, 0.0), (0.0, 23.0, 0.0)],
+    }
+    let wide = limited(w).to_f64()
+    let high = limited(h).to_f64()
+    let out: [Vertex; 6] = [Vertex { x: 0.0, y: 0.0 }, Vertex { x: 0.0, y: 0.0 }, Vertex { x: 0.0, y: 0.0 }, Vertex { x: 0.0, y: 0.0 }, Vertex { x: 0.0, y: 0.0 }, Vertex { x: 0.0, y: 0.0 }]
+    for i in 0..6 {
+        let (p, y, dx) = shape[i]
+        // Multiplying before dividing keeps the lowest corner exactly on the edge.
+        out[i] = Vertex { x: p * wide + dx * high / 24.0, y: y * high / 24.0 }
+    }
+    out
+}
+
+/// How many texts there are before the annotation `i`: it chooses the cut of a text at `i`.
+pub fn cut_at(doc: Document, i: u64) -> u64 {
+    let count: u64 = 0
+    for j in 0..std.num.min(i, doc.annotations.len()) {
+        if doc.annotations[j] is .Text { .. } { count += 1 }
+    }
+    count
 }
 
 /// The sides of a box: top, bottom, left, right. They may overlap.

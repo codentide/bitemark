@@ -130,10 +130,24 @@ test "clipboard errors keep their meaning" {
     }
 }
 
-priv fn painted(bitmap: bitemark.core.Bitmap) -> u64 {
+priv fn pixel(bitmap: bitemark.core.Bitmap, x: u64, y: u64) -> [u8; 4] {
+    let at = (y * bitmap.w + x) * 4
+    [bitmap.pixels[at], bitmap.pixels[at + 1], bitmap.pixels[at + 2], bitmap.pixels[at + 3]]
+}
+
+/// Whether a letter shows at the pixel: it is visible and not the plain red of the label.
+priv fn lettered(bitmap: bitemark.core.Bitmap, x: u64, y: u64) -> bool {
+    let p = pixel(bitmap, x, y)
+    let red = bitemark.core.RED
+    p[3] > 0 && (p[0] != red.r || p[1] != red.g || p[2] != red.b)
+}
+
+priv fn letters(bitmap: bitemark.core.Bitmap) -> u64 {
     let count: u64 = 0
-    for i in 0..bitmap.w * bitmap.h {
-        if bitmap.pixels[i * 4 + 3] > 0 { count += 1 }
+    for y in 0..bitmap.h {
+        for x in 0..bitmap.w {
+            if lettered(bitmap, x, y) { count += 1 }
+        }
     }
     count
 }
@@ -147,28 +161,72 @@ priv fn over_white(c: u64, cover: f64) -> u64 {
     (out * 255.0).round().to_u64()
 }
 
-test "accented text leaves colored pixels and is wider than one letter" {
+test "accented text has letters and is wider than one letter" {
     let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
     let bytes = fonts.bold.bytes.view_of()
     let (w, h) = bitemark.core.text_size(bytes, "ñandú", 28)?
-    let bitmap = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h)?
+    let bitmap = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h, 0)?
     assert bitmap.w == w.to_u64() && bitmap.h == h.to_u64()
-    assert painted(bitmap) > 0
-    // Clear pixels too, or the window darkens the edges when it scales the text.
-    for i in 0..bitmap.w * bitmap.h {
-        let red = bitemark.core.RED
-        assert bitmap.pixels[i * 4] == red.r && bitmap.pixels[i * 4 + 1] == red.g && bitmap.pixels[i * 4 + 2] == red.b
-    }
+    assert letters(bitmap) > 0
     let (one, _) = bitemark.core.text_size(bytes, "ñ", 28)?
     assert w > one
     assert (try bitemark.core.text_size(bytes, "ñ", 0)).is_err()
 }
 
-test "render puts exactly the bitmap of a text at its place, cut at the edges" {
+test "a label is red with near black letters and an irregular cut" {
+    let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    let bytes = fonts.bold.bytes.view_of()
+    let bitmap = written(bytes, "ñandú")?
+    let red = bitemark.core.RED
+    let ink = bitemark.core.INK
+    // The left padding, halfway down, and a corner that the first cut leaves out.
+    assert pixel(bitmap, 7, 23) == [red.r, red.g, red.b, 255u8]
+    assert pixel(bitmap, 0, 0) == [red.r, red.g, red.b, 0u8]
+    let black: u64 = 0
+    let soft: u64 = 0
+    for y in 0..bitmap.h {
+        for x in 0..bitmap.w {
+            let p = pixel(bitmap, x, y)
+            if p == [ink.r, ink.g, ink.b, 255u8] { black += 1 }
+            if p[3] > 0 && p[3] < 255 { soft += 1 }
+            // Clear pixels too, or the window darkens the edges when it scales the label.
+            if p[3] == 0 { assert p[0] == red.r && p[1] == red.g && p[2] == red.b }
+        }
+    }
+    assert black > 50 && soft > 0
+    let empty = written(bytes, "")?
+    assert empty.w == 29 && empty.h == bitmap.h
+    assert letters(empty) == 0
+    assert pixel(empty, 14, 23) == [red.r, red.g, red.b, 255u8]
+}
+
+test "accents are whole in every cut" {
+    let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    let bytes = fonts.bold.bytes.view_of()
+    let (w, h) = bitemark.core.text_size(bytes, "ÁÉÑñú", 28)?
+    let first = bitemark.core.text_bitmap(bytes, "ÁÉÑñú", 28, w, h, 0)?
+    assert first_inked_row(first) > 0
+    assert first_inked_row(first) < first_inked_row(written(bytes, "AENnu")?)
+    // Each cut has another edge, so a letter that one of them clipped would differ.
+    for cut in 0..4u64 {
+        let bitmap = bitemark.core.text_bitmap(bytes, "ÁÉÑñú", 28, w, h, cut)?
+        for y in 0..bitmap.h {
+            for x in 0..bitmap.w {
+                assert lettered(bitmap, x, y) == lettered(first, x, y)
+                if lettered(first, x, y) {
+                    assert pixel(bitmap, x, y) == pixel(first, x, y)
+                    assert pixel(bitmap, x, y)[3] == 255
+                }
+            }
+        }
+    }
+}
+
+test "render puts the bitmap of a text on white, blended, at its place and cut at the edges" {
     let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
     let bytes = fonts.bold.bytes.view_of()
     let (w, h) = bitemark.core.text_size(bytes, "ñandú", 28)?
-    let bitmap = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h)?
+    let bitmap = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h, 0)?
     let width = w + 20
     let height = h + 20
     let white = image.Image { w: width.to_u32(), h: height.to_u32(), pixels: Vec.filled((width * height * 4).to_u64(), 255) }
@@ -182,34 +240,67 @@ test "render puts exactly the bitmap of a text at its place, cut at the edges" {
         for y in 0..height {
             for x in 0..width {
                 let inside = x >= at.x && x < at.x + w && y >= at.y && y < at.y + h
-                let alpha: u64 = if inside { bitmap.pixels[(((y - at.y) * w + x - at.x) * 4 + 3).to_u64()].to_u64() } else { 0 }
-                let cover = alpha.to_f64() / 255.0
+                let p = if inside { pixel(bitmap, (x - at.x).to_u64(), (y - at.y).to_u64()) } else { [0u8, 0u8, 0u8, 0u8] }
+                let cover = p[3].to_f64() / 255.0
                 let i = ((y * width + x) * 4).to_u64()
-                assert out.pixels[i].to_u64() == over_white(bitemark.core.RED.r.to_u64(), cover)
-                assert out.pixels[i + 1].to_u64() == over_white(bitemark.core.RED.g.to_u64(), cover)
-                assert out.pixels[i + 2].to_u64() == over_white(bitemark.core.RED.b.to_u64(), cover)
+                assert out.pixels[i].to_u64() == over_white(p[0].to_u64(), cover)
+                assert out.pixels[i + 1].to_u64() == over_white(p[1].to_u64(), cover)
+                assert out.pixels[i + 2].to_u64() == over_white(p[2].to_u64(), cover)
                 assert out.pixels[i + 3] == 255
-                if alpha > 0 { inked += 1 }
+                if p[3] > 0 { inked += 1 }
             }
         }
         assert inked > 0
     }
 }
 
-test "a small size cuts the text" {
+test "the second text of a document takes another cut" {
     let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
     let bytes = fonts.bold.bytes.view_of()
     let (w, h) = bitemark.core.text_size(bytes, "ñandú", 28)?
-    let full = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h)?
-    let cut = bitemark.core.text_bitmap(bytes, "ñandú", 28, w / 2, h / 2)?
-    assert cut.w == (w / 2).to_u64() && cut.h == (h / 2).to_u64()
-    assert painted(cut) > 0 && painted(cut) < painted(full)
-    for y in 0..cut.h {
-        for x in 0..cut.w {
-            assert cut.pixels[(y * cut.w + x) * 4 + 3] == full.pixels[(y * full.w + x) * 4 + 3]
+    let white = image.Image { w: w.to_u32(), h: (2 * h).to_u32(), pixels: Vec.filled((w * 2 * h * 4).to_u64(), 255) }
+    let doc = bitemark.core.Document {}
+    doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point {}, text: "ñandú", px: 28, w: w, h: h })
+    // An arrow in between, outside of the image, does not count.
+    let outside = bitemark.core.Line { from: bitemark.core.Point { x: -90, y: -90 }, to: bitemark.core.Point { x: -50, y: -90 } }
+    doc.add(bitemark.core.Annotation.Arrow { line: outside, width: 4 })
+    doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point { y: h }, text: "ñandú", px: 28, w: w, h: h })
+    let out = bitemark.core.render(white, doc, bytes)?
+    let first = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h, 0)?
+    let second = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h, 1)?
+    assert first.pixels != second.pixels
+    for y in 0..(2 * h).to_u64() {
+        for x in 0..w.to_u64() {
+            let p = if y < h.to_u64() { pixel(first, x, y) } else { pixel(second, x, y - h.to_u64()) }
+            let cover = p[3].to_f64() / 255.0
+            let i = (y * w.to_u64() + x) * 4
+            assert out.pixels[i].to_u64() == over_white(p[0].to_u64(), cover)
+            assert out.pixels[i + 1].to_u64() == over_white(p[1].to_u64(), cover)
+            assert out.pixels[i + 2].to_u64() == over_white(p[2].to_u64(), cover)
         }
     }
-    let least = bitemark.core.text_bitmap(bytes, "ñandú", 28, 0, -5)?
+}
+
+test "a small size cuts the letters" {
+    let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
+    let bytes = fonts.bold.bytes.view_of()
+    let (w, h) = bitemark.core.text_size(bytes, "ñandú", 28)?
+    let full = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h, 0)?
+    let cut = bitemark.core.text_bitmap(bytes, "ñandú", 28, w / 2, h / 2, 0)?
+    assert cut.w == (w / 2).to_u64() && cut.h == (h / 2).to_u64()
+    assert letters(cut) > 0 && letters(cut) < letters(full)
+    // The letters stay where they were: the label is cut, not shrunk.
+    let same: u64 = 0
+    for y in 0..cut.h {
+        for x in 0..cut.w {
+            if pixel(cut, x, y)[3] == 255 && pixel(full, x, y)[3] == 255 {
+                assert pixel(cut, x, y) == pixel(full, x, y)
+                if lettered(cut, x, y) { same += 1 }
+            }
+        }
+    }
+    assert same > 0
+    let least = bitemark.core.text_bitmap(bytes, "ñandú", 28, 0, -5, 0)?
     assert least.w == 1 && least.h == 1
 }
 
@@ -217,36 +308,31 @@ test "a tab or a line break takes the place of a space" {
     let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
     let bytes = fonts.bold.bytes.view_of()
     let (w, h) = bitemark.core.text_size(bytes, "a b", 28)?
-    let spaced = bitemark.core.text_bitmap(bytes, "a b", 28, w, h)?
+    let spaced = bitemark.core.text_bitmap(bytes, "a b", 28, w, h, 0)?
     for content in ["a\tb", "a\nb"] {
         let (other_w, other_h) = bitemark.core.text_size(bytes, content, 28)?
         assert other_w == w && other_h == h
-        assert bitemark.core.text_bitmap(bytes, content, 28, w, h)?.pixels == spaced.pixels
+        assert bitemark.core.text_bitmap(bytes, content, 28, w, h, 0)?.pixels == spaced.pixels
     }
 }
 
-test "a letter that reaches left of the pen is not cut" {
+test "the letters start after the side padding" {
     let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
-    let bytes = fonts.bold.bytes.view_of()
-    let (w, h) = bitemark.core.text_size(bytes, "j", 28)?
-    let bitmap = bitemark.core.text_bitmap(bytes, "j", 28, w, h)?
-    assert painted(bitmap) > 0
-    // `j` starts inside column 0, so its antialiasing reaches it. A cut letter is solid there.
-    let top_alpha: u64 = 0
+    let bitmap = written(fonts.bold.bytes.view_of(), "H")?
+    let first = bitmap.w
     for y in 0..bitmap.h {
-        top_alpha = std.num.max(top_alpha, bitmap.pixels[y * bitmap.w * 4 + 3].to_u64())
+        for x in 0..bitmap.w {
+            if lettered(bitmap, x, y) { first = std.num.min(first, x) }
+        }
     }
-    assert top_alpha < 128
-}
-
-priv fn inked(bitmap: bitemark.core.Bitmap, x: u64, y: u64) -> bool {
-    bitmap.pixels[(y * bitmap.w + x) * 4 + 3] > 0
+    // The margin of 14 pixels, and the little room a letter has at its side.
+    assert first >= 14 && first <= 18
 }
 
 priv fn first_inked_row(bitmap: bitemark.core.Bitmap) -> u64 {
     for y in 0..bitmap.h {
         for x in 0..bitmap.w {
-            if inked(bitmap, x, y) { return y }
+            if lettered(bitmap, x, y) { return y }
         }
     }
     bitmap.h
@@ -258,7 +344,7 @@ priv fn ink_span(bitmap: bitemark.core.Bitmap) -> u64 {
     let end: u64 = 0
     for y in 0..bitmap.h {
         for x in 0..bitmap.w {
-            if !inked(bitmap, x, y) { continue }
+            if !lettered(bitmap, x, y) { continue }
             first = std.num.min(first, x)
             end = std.num.max(end, x + 1)
         }
@@ -268,17 +354,17 @@ priv fn ink_span(bitmap: bitemark.core.Bitmap) -> u64 {
 
 priv fn written(bytes: [u8], content: str) -> bitemark.core.Bitmap fails { bitemark.core.TextError } {
     let (w, h) = bitemark.core.text_size(bytes, content, 28)?
-    bitemark.core.text_bitmap(bytes, content, 28, w, h)?
+    bitemark.core.text_bitmap(bytes, content, 28, w, h, 0)?
 }
 
 test "the letters of a text have their shape, size and place" {
     let fonts = provide { std.sys.Host } { fonts_in("assets/fonts")? }
     let bytes = fonts.bold.bytes.view_of()
 
-    // 89 by 38 with the current font; the range leaves room for an update of it.
+    // 113 by 46 with the current font; the range leaves room for an update of it.
     let (w, h) = bitemark.core.text_size(bytes, "ñandú", 28)?
-    assert w >= 85 && w <= 93
-    assert h >= 36 && h <= 40
+    assert w >= 111 && w <= 115
+    assert h >= 44 && h <= 48
 
     let accented = written(bytes, "ñandú")?
     let plain = written(bytes, "nandu")?
@@ -287,15 +373,15 @@ test "the letters of a text have their shape, size and place" {
 
     let tight = written(bytes, "ñj")?
     for x in 0..tight.w {
-        assert !inked(tight, x, tight.h - 1)
+        assert !lettered(tight, x, tight.h - 1)
     }
     for y in 0..tight.h {
-        assert !inked(tight, tight.w - 1, y)
+        assert !lettered(tight, tight.w - 1, y)
     }
 
     // An `m` fills most of its advance: its outline is not squeezed.
     let wide = written(bytes, "m")?
-    assert ink_span(wide) * 3 > (wide.w - 5) * 2
+    assert ink_span(wide) * 3 > (wide.w - 29) * 2
 }
 
 test "fonts_in reads both fonts" {

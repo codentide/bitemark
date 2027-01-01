@@ -323,7 +323,7 @@ priv fn matched(mut s: State, first: u32) -> Stale {
     }
     let raw = first
     for preview in stale.fresh {
-        s.previews.push(Preview { text: preview.text.clone(), px: preview.px, id: ui.ImageId { raw: raw } })
+        s.previews.push(Preview { text: preview.text.clone(), px: preview.px, cut: preview.cut, id: ui.ImageId { raw: raw } })
         raw += 1
     }
     stale
@@ -344,7 +344,7 @@ test "a click, a word and Enter add a text at that point" {
         let w = scene()
         ready(mut w, state)
         write_at(mut w, mut state, 300.0, 200.0)
-        assert origin_of(state) == bitemark.core.Point { x: 38, y: 21 }
+        assert origin_of(state) == bitemark.core.Point { x: 26, y: 13 }
         assert state.status == .Copied
         write(mut w, mut state, "ñandú")
         assert typing_of(state) == "ñandú"
@@ -353,7 +353,7 @@ test "a click, a word and Enter add a text at that point" {
         assert state.typing.is_none()
         assert state.doc.annotations.len() == 1
         let (wide, high) = bitemark.core.text_size(state.font.bytes.view_of(), "ñandú", 28)?
-        let at = bitemark.core.Point { x: 38, y: 21 }
+        let at = bitemark.core.Point { x: 26, y: 13 }
         assert state.doc.annotations[0] == bitemark.core.Annotation.Text { at: at, text: "ñandú", px: 28, w: wide, h: high }
         command_z(mut w, mut state)
         assert state.doc.annotations.is_empty()
@@ -391,7 +391,7 @@ test "a click elsewhere and a tool change confirm the text" {
         write_at(mut w, mut state, 300.0, 300.0)
         assert state.doc.annotations.len() == 1
         assert typing_of(state) == ""
-        assert origin_of(state) == bitemark.core.Point { x: 38, y: 121 }
+        assert origin_of(state) == bitemark.core.Point { x: 26, y: 113 }
         write(mut w, mut state, "two")
         assert typing_of(state) == "two"
         click(mut w, mut state, "arrow")
@@ -469,7 +469,7 @@ test "a click near the bottom and right edges keeps the caret inside" {
         let w = scene()
         ready(mut w, state)
         write_at(mut w, mut state, 679.0, 419.0)
-        assert origin_of(state) == bitemark.core.Point { x: 378, y: 222 }
+        assert origin_of(state) == bitemark.core.Point { x: 366, y: 210 }
     }
 }
 
@@ -489,7 +489,7 @@ test "a release outside the mat and a drag add nothing" {
     }
 }
 
-test "copy while writing exports the text" {
+test "copy while writing exports the label" {
     provide { std.sys.Host, ui.desktop.Host.Memory } {
         let state = opened(40.0, 30.0)
         with_font(mut state)?
@@ -512,6 +512,18 @@ test "copy while writing exports the text" {
         assert history.len() == 1
         let back = image.decode(history[0].view_of(), image.Caps.default())?
         assert back.w > 40
+        let red = bitemark.core.RED
+        let ink = bitemark.core.INK
+        let paper: u64 = 0
+        let letters: u64 = 0
+        for i in 0..(back.w * back.h).to_u64() {
+            let r = back.pixels[i * 4]
+            let g = back.pixels[i * 4 + 1]
+            let b = back.pixels[i * 4 + 2]
+            if r == red.r && g == red.g && b == red.b { paper += 1 }
+            if r == ink.r && g == ink.g && b == ink.b { letters += 1 }
+        }
+        assert paper > 500 && letters > 0
     }
 }
 
@@ -763,7 +775,8 @@ test "an icon has its color everywhere and its shape in the alpha" {
 }
 
 test "the mat has a dot of 2 by 2 in each cell of 16" {
-    let pixels = dot_pixels()
+    let (pixels, side) = dot_pixels(1.0)
+    assert side == TILE
     let dotted: u64 = 0
     for i in 0..TILE * TILE {
         if pixels[i * 4] == 35 { dotted += 1 } else { assert pixels[i * 4] == 13 }
@@ -799,4 +812,373 @@ test "a capture that fills the mat has no border in sight" {
     for side in border_rects(state) {
         assert side.w == 0.0
     }
+}
+
+priv fn field_rect(mut w: ui.Scene<Msg>, s: State) -> ui.Rect {
+    w.invalidate()
+    ready(mut w, s)
+    let .Some(r) = w.rect_of(ui.key("root").child("mat").child("typing").child("draft")) else {
+        assert false
+        return ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    }
+    r
+}
+
+priv fn has_label(mut w: ui.Scene<Msg>, s: State) -> bool {
+    w.invalidate()
+    ready(mut w, s)
+    w.rect_of(ui.key("root").child("mat").child("label")).is_some()
+}
+
+/// The corners of the label on screen, in points of the mat.
+priv fn corners_of(s: State) -> [ui.canvas.Pt; 6] {
+    if s.typing is .Some(typing) { return label_corners(s, typing) }
+    assert false
+    let none = ui.canvas.Pt.new(0.0, 0.0)
+    [none, none, none, none, none, none]
+}
+
+priv fn close_to(a: f32, b: f32) -> bool { a - b < 0.01 && b - a < 0.01 }
+
+test "the field and the label share their place" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 200.0)
+        write(mut w, mut state, "abc")
+        let field = field_rect(mut w, state)
+        // The caret is on the pointer, and the field half a point above the label, as measured.
+        assert field.x == 300.0
+        assert field.y == 44.0 + 120.0 + 13.0 - 0.5
+        assert field.h == 46.0
+        // The first cut, at 26, 13 of the capture, which is at 260, 120 of the mat.
+        let corners = corners_of(state)
+        assert corners[0].x == field.x - 14.0
+        assert close_to(corners[0].y, 133.0 + 2.0 * 46.0 / 24.0)
+        assert corners[4].y == 133.0 + 46.0
+        assert has_label(mut w, state)
+        let c = ui.canvas.Ctx.new(ui.Rect { x: 0.0, y: 0.0, w: 680.0, h: 376.0 }, 0)
+        red_label(mut c, corners)
+        assert c.tri_len() == 4
+    }
+}
+
+test "the label being written takes the cut after the texts of the document" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 200.0)
+        write(mut w, mut state, "one")
+        press(mut w, mut state, .Enter)
+        write_at(mut w, mut state, 300.0, 300.0)
+        // The second cut starts 2 24ths of the height to the right, and half of one down.
+        let corners = corners_of(state)
+        assert close_to(corners[0].x, 260.0 + 26.0 + 2.0 * 46.0 / 24.0)
+        assert close_to(corners[0].y, 120.0 + 113.0 + 0.5 * 46.0 / 24.0)
+    }
+}
+
+test "a blank text shows its label and does not grow the canvas" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        assert !has_label(mut w, state)
+        write_at(mut w, mut state, 470.0, 200.0)
+        assert has_label(mut w, state)
+        assert live_canvas(state) == bitemark.core.Rect { w: 160, h: 136 }
+        write(mut w, mut state, "  ")
+        assert has_label(mut w, state)
+        assert live_canvas(state) == bitemark.core.Rect { w: 160, h: 136 }
+        press(mut w, mut state, .Escape)
+        assert !has_label(mut w, state)
+    }
+}
+
+test "a click near the top or left edge keeps the label inside" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        // 5 points below the top of the mat, which starts at 44 of the window.
+        write_at(mut w, mut state, 300.0, 49.0)
+        assert origin_of(state) == bitemark.core.Point { x: 26, y: -119 }
+        let top = field_rect(mut w, state)
+        assert top.y - (44.0 + 120.0 - 119.0) == FIELD_DY
+        press(mut w, mut state, .Escape)
+
+        write_at(mut w, mut state, 2.0, 200.0)
+        assert origin_of(state) == bitemark.core.Point { x: -260, y: 13 }
+        assert field_rect(mut w, state).x == 14.0
+    }
+}
+
+test "the field and the label keep their distance at any scale" {
+    provide { std.sys.Host } {
+        // At this scale, rounding down to a whole pixel would take the label past the limit.
+        let state = opened(160.0, 136.0, 0.7)
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 49.0)
+        let origin = mat_origin(state)
+        let label_top = origin.y + origin_of(state).y.to_f32() * 0.7
+        assert label_top >= -FIELD_DY
+        assert close_to(field_rect(mut w, state).y - 44.0 - label_top, FIELD_DY)
+        press(mut w, mut state, .Escape)
+
+        write_at(mut w, mut state, 300.0, 419.0)
+        if state.typing is .Some(typing) {
+            assert origin.y + (typing.at.y + typing.h).to_f32() * 0.7 <= 376.0
+        }
+        assert state.typing.is_some()
+    }
+}
+
+test "writing at the right edge is refused by the padding" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        // The label starts at 286, and the right edge of the mat is at 420.
+        write_at(mut w, mut state, 560.0, 200.0)
+        for _ in 0..8 {
+            write(mut w, mut state, "A")
+        }
+        assert typing_of(state) == "AAAAAA"
+        // Seven letters would fit without the padding at their right.
+        let (wide, _) = bitemark.core.text_size(state.font.bytes.view_of(), "AAAAAAA", 28)?
+        assert 286 + wide > 420
+        assert 286 + wide - bitemark.core.text_margin(28) <= 420
+    }
+}
+
+test "Enter leaves the size and place that were on screen" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 200.0)
+        write(mut w, mut state, "ñandú")
+        let corners = corners_of(state)
+        press(mut w, mut state, .Enter)
+        assert !has_label(mut w, state)
+        let _ = matched(mut state, 7)
+        let .Some(r) = image_rect(mut w, state, "ink0") else {
+            assert false
+            return
+        }
+        // Corners 0, 2 and 4 of the first cut touch the left, right and bottom of the label.
+        assert r.x == corners[0].x
+        assert r.x + r.w == corners[2].x
+        assert r.y + r.h == 44.0 + corners[4].y
+        assert r.h == 46.0
+    }
+}
+
+test "a label at the bottom edge ends where the room does, so the PNG has all of it" {
+    provide { std.sys.Host } {
+        // The room ends 3 image pixels before the mat.
+        let state = opened(161.0, 137.0, 0.5)
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 419.0)
+        write(mut w, mut state, "a")
+        press(mut w, mut state, .Enter)
+        let low = state.doc.room.y + state.doc.room.h
+        let canvas = bitemark.core.canvas_of(161, 137, state.doc)
+        if state.doc.annotations[0] is .Text { at, h, .. } {
+            assert at.y + h == low
+            assert at.y + h <= canvas.y + canvas.h
+        }
+        assert state.doc.annotations.len() == 1
+    }
+}
+
+test "writing stops where the room ends, right of the capture" {
+    provide { std.sys.Host } {
+        let state = opened(161.0, 137.0, 0.5)
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        // The label starts at 603: three letters end at 761, past the room and before the mat.
+        write_at(mut w, mut state, 614.5, 200.0)
+        for _ in 0..3 {
+            write(mut w, mut state, "A")
+        }
+        assert origin_of(state).x == 603
+        assert state.doc.room.x + state.doc.room.w == 759
+        assert typing_of(state) == "AA"
+    }
+}
+
+test "in a mat too short for a label, its top stays inside" {
+    provide { std.sys.Host } {
+        // The mat is 16 points high, and so neither the room nor the mat can hold the label.
+        let state = State { w: 160.0, h: 20.0 }
+        resize_window(mut state, ui.Size { w: 680.0, h: 60.0 })
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 52.0)
+        assert state.typing.is_some()
+        assert origin_of(state).y == 1
+    }
+}
+
+test "a click at the left edge keeps the label inside at any scale" {
+    provide { std.sys.Host } {
+        // The capture starts 232 points into the mat: rounding down gives a label 0.1 points left of it.
+        let state = opened(321.0, 271.0, 0.667)
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 1.0, 200.0)
+        assert mat_origin(state).x == 232.0
+        assert origin_of(state).x == -347
+    }
+}
+
+test "on a 2x screen the dots are built with twice the pixels" {
+    let (pixels, side) = dot_pixels(2.0)
+    assert side == 1024
+    assert pixels.len() == 1024 * 1024 * 4
+    // A dot of 4 by 4 in each cell of 32, from 14 to 18.
+    let dotted: u64 = 0
+    for i in 0..side * side {
+        if pixels[i * 4] == 35 { dotted += 1 }
+    }
+    assert dotted == 32 * 32 * 16
+    assert pixels[(14 * 1024 + 14) * 4] == 35 && pixels[(17 * 1024 + 17) * 4] == 35
+    assert pixels[(13 * 1024 + 14) * 4] == 13 && pixels[(18 * 1024 + 17) * 4] == 13
+    assert pixels[(46 * 1024 + 46) * 4] == 35
+}
+
+test "the dots take the density as a whole number, at least 1" {
+    for (density, expected) in [(0.4f32, 512u64), (1.25, 512), (1.5, 1024), (3.0, 1536)] {
+        let (_, side) = dot_pixels(density)
+        assert side == expected
+    }
+}
+
+/// Text, arrow and text, as the document of the previews.
+priv fn two_labels() -> State {
+    let state = opened()
+    state.doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point {}, text: "one", px: 28, w: 80, h: 46 })
+    state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
+    state.doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point { y: 60 }, text: "two", px: 28, w: 80, h: 46 })
+    state
+}
+
+test "each preview takes the cut of its place among the texts" {
+    let state = two_labels()
+    let stale = matched(mut state, 7)
+    assert stale.fresh[0].cut == 0 && stale.fresh[2].cut == 1
+    state.doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point {}, text: "three", px: 28, w: 113, h: 46 })
+    let next = match_previews(state)
+    assert next.keep == 3 && next.fresh[0].cut == 2
+}
+
+test "the uploaded label has the cut of its preview" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let state = two_labels()
+        with_font(mut state)?
+        let font = state.font.bytes.clone()
+        let win = ui.Window.open(680.0, 420.0, "x", .Dark, ui.SurfaceMode.Headless {})
+        defer win.close()
+        refresh(mut state, mut win, match_previews(state), font.view_of())
+        assert state.previews.len() == 3
+        assert state.previews[0].cut == 0 && state.previews[2].cut == 1
+        let .Some(shown) = preview_bitmap(state.doc.annotations[2], state.previews[2], font.view_of()) else {
+            assert false
+            return
+        }
+        assert shown.pixels == bitemark.core.text_bitmap(font.view_of(), "two", 28, 80, 46, 1)?.pixels
+        assert preview_bitmap(state.doc.annotations[1], state.previews[1], font.view_of()).is_none()
+    }
+}
+
+/// Twice the area of the triangle, positive when its corners go clockwise on screen.
+priv fn turn(a: bitemark.core.Vertex, b: bitemark.core.Vertex, c: bitemark.core.Vertex) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+test "the triangles of a label cover its outline without overlap" {
+    for w in [29i64, 113, 2000] {
+        for cut in 0..4u64 {
+            let p = bitemark.core.label_outline(w, 46, cut)
+            let whole = 0.0
+            for i in 0..6u64 {
+                let next = (i + 1) % 6
+                whole += p[i].x * p[next].y - p[next].x * p[i].y
+            }
+            let covered = 0.0
+            for i in 0..4 {
+                let (a, b, c, _) = LABEL_TRIS[i]
+                // All turn the same way, so none folds back over another.
+                let area = turn(p[a], p[b], p[c])
+                assert area > 0.0
+                covered += area
+            }
+            assert covered - whole < 0.000001 && whole - covered < 0.000001
+        }
+    }
+}
+
+/// How many triangles of the label have a side from the corner `from` to the corner `to`.
+priv fn sides_from(from: u64, to: u64) -> u64 {
+    let count: u64 = 0
+    for i in 0..4 {
+        let (a, b, c, _) = LABEL_TRIS[i]
+        if (a == from && b == to) || (b == from && c == to) || (c == from && a == to) { count += 1 }
+    }
+    count
+}
+
+test "only the inner sides of the triangles of a label are sharp" {
+    // Each side of the outline belongs to one triangle.
+    for i in 0..6u64 {
+        assert sides_from(i, (i + 1) % 6) == 1
+        assert sides_from((i + 1) % 6, i) == 0
+    }
+    for i in 0..4 {
+        let (a, b, c, sharp) = LABEL_TRIS[i]
+        for side in [(a, b, ui.engine.TRI_SHARP_AB), (b, c, ui.engine.TRI_SHARP_BC), (c, a, ui.engine.TRI_SHARP_CA)] {
+            let (from, to, flag) = side
+            let inside = to != (from + 1) % 6
+            assert (sharp & flag != 0u32) == inside
+            // An inner side is shared with the triangle next to it.
+            if inside { assert sides_from(to, from) == 1 }
+        }
+    }
+}
+
+test "the field writes in ink with the bold face" {
+    let style = field_style(Faces { regular: ui.FACE_USER + 1u8, bold: ui.FACE_USER })
+    let ink = Option.Some(color(bitemark.core.INK))
+    assert style.color == ink && style.caret_ink == ink
+    assert style.font.face == ui.FACE_USER && style.font.explicit_face
+    assert style.font.size_pt == 28.0
+    assert field_style(Faces {}).font.face == ui.FACE_BOLD
 }
