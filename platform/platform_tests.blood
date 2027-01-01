@@ -948,3 +948,21 @@ test "only a file spelled as a capture in the temporary folder is one" {
         assert is_capture_file("/tmp/bitemark-7.png") && !is_capture_file("relative/bitemark-7.png")
     }
 }
+
+test "a held key of F13 to F20 is read with each of its modifiers" {
+    let keys: [u32; 2] = [13, 20]
+    for n in keys {
+        let key = n.to_u8()
+        assert extra_of(n) == .Some((key, ui.Mods {}))
+        assert extra_of(n + 256) == .Some((key, ui.Mods { cmd: true }))
+        assert extra_of(n + 512) == .Some((key, ui.Mods { shift: true }))
+        assert extra_of(n + 1024) == .Some((key, ui.Mods { opt: true }))
+        assert extra_of(n + 2048) == .Some((key, ui.Mods { ctrl: true }))
+        assert extra_of(n + 256 + 512 + 1024 + 2048) == .Some((key, ui.Mods { cmd: true, shift: true, opt: true, ctrl: true }))
+    }
+}
+
+test "a number outside 13 to 20 is no key" {
+    let others: [u32; 8] = [0, 1, 12, 21, 255, 256, 268, 277]
+    for held in others { assert extra_of(held).is_none() }
+}

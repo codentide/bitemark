@@ -580,13 +580,20 @@ test "an editor whose window could not be opened is dropped" {
 /// Answers for the system. What the resident program sends is in `/heard`, one message a line, and
 /// it is gone once that is empty and `/gone` is there. What is said to it goes to `/said`, the alerts
 /// to `/told`, and `/forward` says that the program was brought forward. `/reads` counts the reads.
-/// `/key-down` says that a key is held.
+/// `/key-down` says that a key is held. Of F13 to F20, F13 is held alone while `/f13` is there, and
+/// F20 with shift and cmd while `/f20` is. `/looks` counts the looks for them.
 priv layer FakeSystem(): System needs { std.sys.Fs } {
     fn screen_allowed() -> bool { !there("/no-screen") }
     fn bring_forward() {
         std.sys.Fs.write("/forward", [1u8]) catch { std.sys.IoError { .. } => return }
     }
     fn key_down() -> bool { there("/key-down") }
+    fn extra_key() -> Option<(u8, ui.Mods)> {
+        append("/looks", "l")
+        if there("/f13") { return .Some((13u8, ui.Mods {})) }
+        if there("/f20") { return .Some((20u8, ui.Mods { shift: true, cmd: true })) }
+        .None
+    }
     fn tell(message: str) { append("/told", message) }
     fn hear(mut link: bitemark.platform.Link) -> bitemark.platform.Heard {
         append("/reads", "r")
@@ -1765,5 +1772,100 @@ test "the Escape key reaches the editor through its window" {
         shown_editor(mut w, d)
         to_editor(mut w, mut d, .Key { key: .Escape })
         assert d.editors.is_empty() && d.escape_held
+    }
+}
+
+/// The message of the timer, what its turn does with it, and what the panel asks for then.
+priv fn look_at_keys(mut d: Desk) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, System } {
+    step(mut d, .ExtraKey)
+    press_extra_key(mut d)
+    do_wishes(mut d)
+}
+
+test "a held key of F13 to F20 is sent once" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory, FakeSystem() } {
+        let d = new_desk()
+        record(mut d)
+        do_wishes(mut d)
+        look_at_keys(mut d)
+        assert d.panel.recording && heard_back() == ["record"]
+        std.sys.Fs.write("/f20", [1u8])?
+        look_at_keys(mut d)
+        assert !d.panel.recording && d.redraw
+        assert heard_back() == ["use\tshift+cmd+f20"]
+        hear_out(mut d, "held\t1\t1")?
+        assert load("/config").shortcut == Shortcut { code: 90, mods: ui.Mods { shift: true, cmd: true } }
+        assert heard_back() == ["keep\tshift+cmd+f20\tshow+copy\t1\t"]
+        // Still held when it records again.
+        step(mut d, .Panel(.Record))
+        do_wishes(mut d)
+        look_at_keys(mut d)
+        look_at_keys(mut d)
+        assert d.panel.recording && heard_back() == ["record"]
+    }
+}
+
+test "a refused key of F13 to F20 is not sent again until it is released" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory, FakeSystem() } {
+        let d = new_desk()
+        record(mut d)
+        do_wishes(mut d)
+        std.sys.Fs.write("/f13", [1u8])?
+        look_at_keys(mut d)
+        assert heard_back() == ["record", "use\tf13"]
+        hear_out(mut d, "held\t0\t1")?
+        assert d.panel.recording && d.panel.refused == .Some(.NotRegistered)
+        look_at_keys(mut d)
+        look_at_keys(mut d)
+        assert d.jobs.is_empty() && heard_back().is_empty()
+        std.sys.Fs.remove("/f13")?
+        look_at_keys(mut d)
+        std.sys.Fs.write("/f13", [1u8])?
+        look_at_keys(mut d)
+        assert heard_back() == ["use\tf13"]
+    }
+}
+
+test "the keyboard is not looked at without a recording" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory, FakeSystem() } {
+        let d = new_desk()
+        std.sys.Fs.write("/f13", [1u8])?
+        look_at_keys(mut d)
+        let _ = open_settings(mut d, true)
+        look_at_keys(mut d)
+        // A recording that ends before the turn of the message.
+        step(mut d, .Panel(.Record))
+        step(mut d, .ExtraKey)
+        step(mut d, .Panel(.Record))
+        press_extra_key(mut d)
+        step(mut d, .Panel(.Record))
+        step(mut d, .Closed(.Settings))
+        look_at_keys(mut d)
+        assert !there("/looks")
+        assert !heard_back().contains("use\tf13")
+    }
+}
+
+test "while Settings records, the turns look at the keyboard and ask for the new shortcut" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)
+        tell_editor(mut d, mut runner, "settings\t1")?
+        spin(mut d, mut runner, 3)
+        assert d.settings_ready && !there("/looks")
+        step(mut d, .Panel(.Record))
+        spin(mut d, mut runner, 1)
+        let _ = heard_back()
+        // The timer runs on the real clock: nothing sends its message here.
+        let deadline = std.perf.now_ns() + 5_000_000_000
+        while !there("/looks") && std.perf.now_ns() < deadline { spin(mut d, mut runner, 1) }
+        assert there("/looks") && d.panel.recording
+        std.sys.Fs.write("/f13", [1u8])?
+        step(mut d, .ExtraKey)
+        spin(mut d, mut runner, 1)
+        assert !d.panel.recording && heard_back() == ["use\tf13"]
     }
 }

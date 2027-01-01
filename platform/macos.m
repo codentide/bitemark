@@ -127,7 +127,7 @@ static void bm_set_shortcut(NSMenuItem *entry, NSString *shortcut) {
         else [key appendFormat:@"%C", c];
     }
     NSString *equivalent = key.length == 1 ? key.lowercaseString : @"";
-    for (int n = 1; n <= 12; n++) {
+    for (int n = 1; n <= 20; n++) {
         if ([key isEqualToString:[NSString stringWithFormat:@"F%d", n]]) {
             equivalent = [NSString stringWithFormat:@"%C", (unichar)(NSF1FunctionKey + n - 1)];
         }
@@ -174,6 +174,23 @@ bool bm_key_down(void) {
         if (CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, code)) return true;
     }
     return false;
+}
+
+// Which of F13 to F20 is held, 0 when none is. If one is: its number in the low 8 bits, and from bit 8
+// on one bit each for Cmd, Shift, Option and Control. Fn and Caps Lock are not modifiers.
+uint32_t bm_extra_key(void) {
+    static const CGKeyCode codes[] = { kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20 };
+    for (uint32_t i = 0; i < sizeof codes / sizeof codes[0]; i++) {
+        if (!CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, codes[i])) continue;
+        CGEventFlags flags = CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
+        uint32_t held = 13 + i;
+        if (flags & kCGEventFlagMaskCommand) held |= 1u << 8;
+        if (flags & kCGEventFlagMaskShift) held |= 1u << 9;
+        if (flags & kCGEventFlagMaskAlternate) held |= 1u << 10;
+        if (flags & kCGEventFlagMaskControl) held |= 1u << 11;
+        return held;
+    }
+    return 0;
 }
 
 void bm_tell(const uint8_t *message, size_t len) {

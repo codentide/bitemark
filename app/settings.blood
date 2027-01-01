@@ -102,7 +102,7 @@ priv fn read_shortcut(content: str) -> Option<Shortcut> {
 }
 
 priv fn function_number(name: str) -> u8 {
-    for n in 1..=12u8 {
+    for n in 1..=20u8 {
         if name == "f$n" { return n }
     }
     0

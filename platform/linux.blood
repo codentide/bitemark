@@ -16,6 +16,8 @@ priv fn linux_bring_forward() {}
 
 priv fn linux_key_down() -> bool { false }
 
+priv fn linux_extra_key() -> Option<(u8, ui.Mods)> { .None }
+
 priv fn linux_tell(_message: str) {}
 
 priv fn linux_screen_allowed() -> bool { true }

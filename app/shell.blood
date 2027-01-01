@@ -7,6 +7,9 @@ namespace bitemark.app
 const CASCADE: f32 = 24.0
 const CASCADE_STEPS: u64 = 8
 
+/// How often the keyboard is looked at while Settings records.
+const EXTRA_KEY_MS: i64 = 30
+
 /// `Anchor` is never visible: it stands in while no other window is open.
 @derive(Copy, Eq) pub enum Win { Anchor, Editor(u64), Settings }
 
@@ -23,6 +26,8 @@ pub struct Editor { pub id: u64, pub source: image.Image, pub state: State, pub 
     OpenSettings,
     Quit,
     Tick,
+    /// Time to look for F13 to F20, which no window receives.
+    ExtraKey,
 }
 
 /// `Editor` serves the program that waits in the menu bar. `Once` edits one image and ends with its
@@ -51,6 +56,7 @@ priv service System {
     fn screen_allowed() -> bool;
     fn bring_forward();
     fn key_down() -> bool;
+    fn extra_key() -> Option<(u8, ui.Mods)>;
     fn tell(message: str);
     fn hear(mut link: bitemark.platform.Link) -> bitemark.platform.Heard;
     fn say(mut link: bitemark.platform.Link, line: str) -> bool;
@@ -61,6 +67,7 @@ priv layer NativeSystem(): System needs { bitemark.platform.Native } {
     fn screen_allowed() -> bool { bitemark.platform.screen_allowed() }
     fn bring_forward() { bitemark.platform.bring_forward() }
     fn key_down() -> bool { bitemark.platform.key_down() }
+    fn extra_key() -> Option<(u8, ui.Mods)> { bitemark.platform.extra_key() }
     fn tell(message: str) { bitemark.platform.tell(message) }
     fn hear(mut link: bitemark.platform.Link) -> bitemark.platform.Heard { bitemark.platform.hear(mut link) }
     fn say(mut link: bitemark.platform.Link, line: str) -> bool { bitemark.platform.say(mut link, line) }
@@ -118,6 +125,10 @@ priv struct Desk {
     wake: bool = false,
     /// An Escape was taken and its key may still be down: it repeats, and would walk every step.
     escape_held: bool = false,
+    /// The keyboard is to be looked at for F13 to F20 in this turn.
+    look_for_key: bool = false,
+    /// Whether one of them was held at the last look. The end of a recording does not reset it.
+    extra_down: bool = false,
 }
 
 priv fn desk(lang: Lang, linked: bool, config: str, system_folder: str, home: str) -> Desk needs { std.sys.Fs } {
@@ -330,6 +341,22 @@ priv fn edit_panel(mut d: Desk, msg: PanelMsg) {
     if wish != .None { ask(mut d, .Wish(wish)) }
 }
 
+/// Presses in Settings the key of F13 to F20 that has just gone down. One that is still down when a
+/// refused shortcut starts recording again is not a new press.
+priv fn press_extra_key(mut d: Desk) needs { System } {
+    if !d.look_for_key { return }
+    d.look_for_key = false
+    // The recording may have ended since the timer asked for the look.
+    if !d.settings_open || !d.panel.recording { return }
+    let held = System.extra_key()
+    let was_down = d.extra_down
+    d.extra_down = held.is_some()
+    if was_down { return }
+    let .Some(pressed) = held else { return }
+    edit_panel(mut d, .Key { key: ui.KeyIn.F { n: pressed.0 }, mods: pressed.1 })
+    d.redraw = true
+}
+
 priv fn on_app(mut d: Desk, move msg: AppMsg, mut cmds: ui.Cmds<AppMsg>) {
     match move msg {
         AppMsg.Editor { id, msg: inner } => edit(mut d, id, move inner, mut cmds),
@@ -342,6 +369,7 @@ priv fn on_app(mut d: Desk, move msg: AppMsg, mut cmds: ui.Cmds<AppMsg>) {
         AppMsg.OpenSettings => ask(mut d, .OpenSettings),
         AppMsg.Quit => ask(mut d, .Quit),
         AppMsg.Tick => tick(mut d, mut cmds),
+        AppMsg.ExtraKey => d.look_for_key = true,
     }
 }
 
@@ -934,6 +962,8 @@ priv fn declare(d: Desk, mut shell: ui.app.Shell<Win, AppMsg>) {
     if fd >= 0 { shell.fd(fd, AppMsg.Link) }
     // The ticks also wake the loop to see the key of Escape go up.
     if telling(d) || d.escape_held { shell.every("tick", std.time.millis(TICK_MS), AppMsg.Tick) }
+    // A timer of its own: `Tick` ages the notices.
+    if d.settings_open && d.panel.recording { shell.every("extra-key", std.time.millis(EXTRA_KEY_MS), AppMsg.ExtraKey) }
 }
 
 priv fn draw_editor(id: u64, s: State, mut v: ui.View<AppMsg>) {
@@ -985,6 +1015,8 @@ priv fn one_turn(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bit
         d.link_ready = false
         read_link(mut d, false)
     }
+    // Before the jobs are taken, so a new shortcut is asked for in this turn.
+    press_extra_key(mut d)
     if d.linked && !d.alone { System.flush(mut d.link) }
     let jobs = std.mem.take(mut d.jobs)
     // A quit goes last: what came with it is opened first.
