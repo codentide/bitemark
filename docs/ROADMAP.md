@@ -2,6 +2,20 @@
 
 App de capturas open source escrita en Blood. Primero macOS; después Windows y Linux.
 
+## Versiones
+
+| Versión | Qué trae | Estado |
+|---|---|---|
+| 0.1.0 | Capturar, anotar con flecha, cuadro y texto, copiar y guardar. `.app` con atajo global, en la barra de menú | Hecha |
+| 0.1.1 | Instalación con un comando, `.dmg` y landing | Publicada |
+| **0.2.0. Ajustar** | Mover, cambiar de tamaño y borrar lo ya puesto. Undo y redo, Escape y PrtSc | Sigue |
+| **0.3.0. Acabado** | Pixelado, recorte y fondo | Después |
+| **0.4.0. Marcas nuevas** | Numeritos, foco, óvalo, resaltador y lupa | Después |
+
+- Una función nueva sube el número del medio (`0.2.0`). Un arreglo sube el último (`0.2.1`).
+- Cada versión exige `blood check`, `blood lint` y `blood test` en verde, y tests nuevos para lo que agrega.
+- Los hitos M0 a M4 son cómo se construyó la 0.1.0, y están al final. De los que faltaban, M1b es ahora la 0.2.0 y M2 la 0.3.0.
+
 ## Carpetas
 
 ```text
@@ -22,22 +36,8 @@ bitemark/
 - La interfaz sale en español si el idioma del sistema es español, y en inglés si no. No hay selector.
 - Todo lo específico de un sistema entra por `platform/`. Sumar Windows o Linux es completar un archivo.
 - La imagen original no se modifica: anotaciones, recorte y pixelado son datos que se aplican al exportar.
-- Undo quita el último elemento de la lista de anotaciones.
+- Undo quita la última anotación. Desde la 0.2.0 deshace el último cambio, sea cual sea.
 - El núcleo no depende de la ventana, para poder sumar un CLI para agentes.
-
-## Milestones del MVP
-
-| Hito | Se termina cuando |
-|---|---|
-| M0. Base | Carpetas armadas y una captura con flecha se copia al clipboard. Programa de prueba del atajo global |
-| M1. Editor | Cuadro, texto y undo |
-| M1a. Estilo | El editor con el aspecto de Bitemark: barra, flecha, etiqueta y tipografía |
-| M1b. Ajustar | Mover, arrastrar y agrandar lo ya puesto |
-| M2. Acabado | Recorte, pixelado y fondo con degradado, esquinas redondeadas y sombra |
-| M3. MVP | Atajo global y `.app`: se usa sin terminal |
-| M4. Liviana | En espera usa de 11 a 17 MB, y una captura se puede pegar sin esperar al editor |
-
-Cada hito exige `blood check`, `blood lint` y `blood test` en verde.
 
 ## Arquitectura
 
@@ -53,7 +53,157 @@ app/  ->  core/
 - `platform/` expone capturar un área (con resultado "cancelado") y copiar un PNG al clipboard.
 - Los nombres y firmas exactos se cierran en `/blueprint` y quedan en los specs.
 
-## M0. Base
+## 0.2.0. Ajustar
+
+Queda: una marca ya puesta se selecciona, se mueve, cambia de tamaño y se borra. Es la base de las marcas que vienen después.
+
+Decidido por Marco:
+
+- Vale para textos, flechas y recuadros.
+- La herramienta Mover agarra cualquier marca. Las otras agarran también las de su tipo: con Flecha, arrastrar sobre una flecha la
+  mueve, y sobre un recuadro dibuja otra flecha.
+- Doble clic en un texto lo reabre para corregirlo.
+- GitHub corre los checks en cada push.
+- Undo y redo cubren cada cambio: poner, mover, cambiar de tamaño y borrar.
+- Escape va por pasos: cancela el texto que se escribe; si no, suelta la marca seleccionada; si no, cierra el editor. Con marcas sin
+  copiar ni guardar avisa, y cierra al segundo Escape.
+- PrtSc sirve como atajo, solo o con modificadoras. En una Mac esa tecla es F13.
+
+Decidido al planear:
+
+- No hay un motor de capas aparte: la lista de anotaciones ya tiene orden y se pinta en ese orden. Falta la selección, las
+  operaciones comunes a todas y el historial.
+- Cada texto guarda la forma de su etiqueta. En la 0.1 depende de cuántos textos hay antes, y borrar uno cambiaría los demás.
+
+Se verifica:
+
+1. Los tres tipos se mueven, cambian de tamaño y se borran, y el PNG sale igual que la pantalla.
+2. Undo y redo recorren los cambios de a uno, en los dos sentidos.
+3. Borrar o mover un texto no cambia la etiqueta de los otros.
+4. Escape hace un solo paso por vez, y no se pierden marcas sin aviso.
+5. PrtSc se graba en Ajustes y se recuerda al reabrir la app.
+
+Lo prueba Marco: PrtSc con su teclado externo, después de sacárselo a Shottr.
+
+Fuera: elegir color o grosor, seleccionar varias marcas a la vez y cambiar el orden.
+
+## 0.3.0. Acabado
+
+Queda: pixelar una zona, recortar la captura y ponerle un fondo para publicarla.
+
+- El pixelado es una marca más: se mueve, cambia de tamaño y se borra como las otras.
+- El recorte y el fondo son propiedades del documento, no marcas.
+- El mock de partida es `.claude/skills/bitemark-design/app-screen.html`.
+
+Se verifica:
+
+1. El PNG recortado mide exactamente lo elegido, y las anotaciones quedan en su lugar.
+2. En la zona pixelada, el PNG exportado no conserva los píxeles originales.
+3. El fondo agrega color, esquinas redondeadas y sombra, y se puede apagar.
+4. Undo y redo también cubren pixelado, recorte y fondo.
+5. La landing y el README dejan de decir que falta el pixelado.
+
+Fuera: elegir colores del fondo a mano.
+
+Por decidir:
+
+- Fondo liso o con degradado. El mock usa tres colores lisos, y las reglas de diseño no permiten degradados.
+- Cuántos fondos trae y cuál va por defecto.
+- Si entra el panel con la lista de marcas que muestra el mock.
+
+## 0.4.0. Marcas nuevas
+
+Queda: cinco marcas más, tomadas de lo que Marco usa en Shottr. Todas se mueven, cambian de tamaño y se borran con la base de la 0.2.0.
+
+| Marca | Qué hace |
+|---|---|
+| Numeritos | Un globo con un número, que sube solo con cada uno |
+| Foco | Oscurece todo menos una zona |
+| Óvalo | Como el recuadro, con forma de óvalo |
+| Resaltador | Trazo a mano, ancho y transparente |
+| Lupa | Amplía una zona y la une con una línea a su lugar |
+
+Por decidir: qué pasa con los otros números al borrar uno, si el óvalo se ve hecho a mano, y cuáles entran si son muchas para una versión.
+
+## Más adelante
+
+1. CLI para agentes
+2. Windows
+3. Linux
+4. OCR y scrolling capture
+5. Grabación de pantalla
+6. Editor de la landing en Blood
+
+Ideas sin aprobar: fijar una captura en pantalla, subirla a un servidor propio (S3), inicio de sesión en Ajustes y guardar a 1x.
+
+### Editor de la landing en Blood
+
+Idea de Marco, para después: que el editor de prueba de la landing sea el de Blood compilado a WebAssembly, en vez de la copia en
+JavaScript de `site/main.js`. Así la página puede decir que es la app real, y se actualiza al recompilar. El resto sigue en HTML.
+
+Primer paso: compilar solo `arrow_outline` de `core/` y dibujar la flecha en una página. Se sigue con el editor solo si funciona y la
+descarga pesa poco. Si no sale, queda la copia en JavaScript.
+
+Según la guía de Blood 0.0.28, sin probar: `blood build --target wasm32-unknown-unknown --emit cdylib`, y `ui.web.Surface<Msg>` para
+la interfaz. En WebAssembly hay un solo hilo.
+
+Sin resolver: clipboard, teclado, texto y fuentes, pantallas táctiles, y abrir la Content-Security-Policy de la página con
+`'wasm-unsafe-eval'`.
+
+Por decidir: el límite de peso de la descarga.
+
+## Competidor: Shottr
+
+Mismas pruebas, en la misma Mac, varias corridas, reportando la mediana:
+
+| Métrica | Bitemark | Shottr |
+|---|---|---|
+| Del atajo a poder seleccionar | sin medir | sin medir |
+| De la selección al clipboard | sin medir | sin medir |
+| Memoria en espera | 11 MB al abrir, 17 MB con uso real | 101 a 107 MB |
+| Procesador en espera, en 10 s | 0 ms | 0,2 ms |
+| Tamaño de la app | 3,9 MB | 6,6 MB |
+
+Memoria: `footprint`, 2027-01-01. Bitemark, medida en una copia de prueba después de tres capturas de pantalla completa y de cerrar
+las ventanas. Shottr llevaba casi dos días abierta, así que no es una comparación pareja. Tamaño: `du -sk`.
+
+Para repetirlo, con las dos apps abiertas: `scripts/bench.sh --idle`, o con los tiempos `scripts/bench.sh --shottr-key <atajo>`, que usa
+el mouse y el teclado y reemplaza el clipboard.
+
+Dónde estaba la memoria: un ícono vacío en la barra de menú usa 10 MB. El hito M3 usaba 19 al abrir y 32 después de capturar, casi todo por la
+ventana oculta de `ui`.
+
+Referencia de la prueba de viabilidad (no comparable todavía): abrir una imagen de 3456x1944 tarda 159 a 232 ms, guardar el PNG 175 a 195 ms, memoria 113 MB con la imagen cargada, binario 2,7 MB.
+
+Qué cobra, según su web el 2027-01-01 (versión 1.10): casi todo es gratis, y a los 30 días empieza a pedir la compra.
+
+- Basic, 12 USD: uso comercial. Ocultar el ícono de la barra de menú pide una licencia.
+- Friends Club, 30 USD: funciones experimentales, sin lista ni garantía.
+- Son pagos únicos, para hasta cinco computadoras. La web no dice qué otras funciones cambian entre planes.
+
+Fuentes: https://shottr.cc/purchase.html, https://shottr.cc/newversion.html y https://shottr.cc/kb/experimental.
+
+## Sin verificar
+
+- Separación por sistema con `@target`.
+- Compilación en Windows (soporte `experimental` en Blood) y Linux (necesita Vulkan y `wgpu-native`).
+- Clipboard de imágenes de `ui` en Windows.
+- Grabación de pantalla desde Blood.
+- El PNG exportado pierde la resolución (DPI) y el perfil de color: `image.png.encode` solo escribe `IHDR`,
+  `IDAT` e `IEND`. Al pegar, una captura Retina podría verse al doble de tamaño. Se comprueba pegando una real.
+
+## Pendiente de decidir
+
+- Qué tiene que traer una versión para contar como demostrable y publicarla en LinkedIn y X.
+
+Antes de ese post: pegar https://codentide.github.io/bitemark/ en un borrador de cada red y mirar que aparezca la imagen (sin
+verificar). Las imágenes base están en `brand/social/` y se generan con `render.sh`.
+
+## Cómo se construyó la 0.1.0
+
+Hitos en el orden en que se hicieron. Lo decidido y los límites conocidos siguen valiendo, salvo lo que cambie una versión posterior.
+
+### M0. Base
 
 Queda: el código de la prueba de viabilidad repartido en `core/`, `app/` y `platform/`, y un botón `Copiar`.
 
@@ -72,7 +222,7 @@ Lo prueba Marco al final (un agente no puede):
 
 Fuera: texto, cuadros, undo, pixelado y `.app`.
 
-## M1. Editor
+### M1. Editor
 
 Queda: se elige entre flecha, cuadro y texto, se ponen varias anotaciones y se deshace la última.
 
@@ -81,7 +231,7 @@ Decidido por Marco al probar M0:
 - Flecha, cuadro y texto son modos que se activan, como en Shottr.
 - Empezar otra flecha no borra la anterior (en M0 la reemplaza).
 - La flecha se mejora visualmente, con Shottr como referencia.
-- Mover y estirar una anotación ya puesta espera a M1b.
+- Mover y estirar una anotación ya puesta queda para después (0.2.0).
 - La barra ocupa la franja del título: modos y deshacer con ícono, Copiar y Guardar PNG con texto.
 - El texto se escribe sobre la imagen, donde se hizo clic. Enter confirma y Escape cancela.
 - La captura va pegada a los bordes de la ventana y, si es más chica, centrada sobre un fondo a cuadros
@@ -117,7 +267,7 @@ Límites conocidos:
 - El hebreo y el árabe saldrían en orden invertido. Visto solo en el código.
 - macOS redondea las esquinas de la ventana y tapa las puntas de abajo de una captura que la llena. El PNG sale entero.
 
-## M1a. Estilo
+### M1a. Estilo
 
 Queda: el editor con el aspecto de Bitemark, sin funciones nuevas. Las reglas están en `.claude/skills/bitemark-design/`.
 
@@ -159,29 +309,9 @@ Límites conocidos:
 - Si la ventana se achica mientras se escribe cerca del borde de arriba, las letras se separan de su etiqueta hasta confirmar.
 - `platform/` nombra una función de macOS para encontrar el programa: falta ver si enlaza en Windows y Linux.
 
-## M1b. Ajustar
+### M3. MVP
 
-Queda: mover, arrastrar y agrandar una anotación ya puesta. Se cierra en `/blueprint:plan`.
-
-## M2. Acabado
-
-Queda: recortar la captura, pixelar una zona y ponerle un fondo para publicarla.
-
-Se verifica:
-
-1. Los checks de M1 siguen en verde.
-2. El PNG recortado mide exactamente lo elegido, y las anotaciones quedan en su lugar.
-3. En la zona pixelada, el PNG exportado no conserva los píxeles originales.
-4. El fondo agrega degradado, esquinas redondeadas y sombra, y se puede apagar.
-5. Undo también deshace recorte y pixelado.
-
-Fuera: elegir colores del fondo, OCR y scrolling capture.
-
-Por decidir: cuántos fondos trae y cuál va por defecto.
-
-## M3. MVP
-
-Queda: `Bitemark.app`, que vive en la barra de menú y captura con un atajo global, sin terminal. Se hizo antes que M1b y M2.
+Queda: `Bitemark.app`, que vive en la barra de menú y captura con un atajo global, sin terminal.
 
 Decidido por Marco:
 
@@ -221,13 +351,9 @@ Límites conocidos:
 - Con dos ventanas abiertas o más, el editor se despierta unas 60 veces por segundo: lo hace `ui`.
 - Registrar el atajo puede salir bien aunque otra app ya lo use.
 
-Ideas de las preferencias de Shottr, sin aprobar: inicio de sesión en Ajustes y guardar a 1x. Con M2, el fondo de las capturas
-de ventana.
+### M4. Liviana
 
-## M4. Liviana
-
-Queda: Bitemark en dos procesos, con la captura copiada apenas se suelta el mouse, y un benchmark contra Shottr. Se hizo antes que
-M1b y M2.
+Queda: Bitemark en dos procesos, con la captura copiada apenas se suelta el mouse, y un benchmark contra Shottr.
 
 Decidido por Marco:
 
@@ -262,64 +388,3 @@ Límites conocidos:
   diferencia no está explicado.
 - Si se cambian los Ajustes desde `./bitemark foto.png` con la app abierta, la app no se entera y puede pisarlos.
 - Si el proceso fijo se cae con un editor abierto, quizá el ícono no vuelva hasta cerrar ese editor. No se vio pasar.
-
-## Después del MVP
-
-1. CLI para agentes
-2. Windows
-3. Linux
-4. OCR y scrolling capture
-5. Grabación de pantalla
-6. Editor de la landing en Blood
-
-### Editor de la landing en Blood
-
-Idea de Marco, para después: que el editor de prueba de la landing sea el de Blood compilado a WebAssembly, en vez de la copia en
-JavaScript de `site/main.js`. Así la página puede decir que es la app real, y se actualiza al recompilar. El resto sigue en HTML.
-
-Primer paso: compilar solo `arrow_outline` de `core/` y dibujar la flecha en una página. Se sigue con el editor solo si funciona y la
-descarga pesa poco. Si no sale, queda la copia en JavaScript.
-
-Según la guía de Blood 0.0.28, sin probar: `blood build --target wasm32-unknown-unknown --emit cdylib`, y `ui.web.Surface<Msg>` para
-la interfaz. En WebAssembly hay un solo hilo.
-
-Sin resolver: clipboard, teclado, texto y fuentes, pantallas táctiles, y abrir la Content-Security-Policy de la página con
-`'wasm-unsafe-eval'`.
-
-Por decidir: el límite de peso de la descarga.
-
-## Competidor: Shottr
-
-Mismas pruebas, en la misma Mac, varias corridas, reportando la mediana:
-
-| Métrica | Bitemark | Shottr |
-|---|---|---|
-| Del atajo a poder seleccionar | sin medir | sin medir |
-| De la selección al clipboard | sin medir | sin medir |
-| Memoria en espera | 11 MB al abrir, 17 MB con uso real | 101 a 107 MB |
-| Procesador en espera, en 10 s | 0 ms | 0,2 ms |
-| Tamaño de la app | 3,9 MB | 6,6 MB |
-
-Memoria: `footprint`, 2027-01-01. Bitemark, medida en una copia de prueba después de tres capturas de pantalla completa y de cerrar
-las ventanas. Shottr llevaba casi dos días abierta, así que no es una comparación pareja. Tamaño: `du -sk`.
-
-Para repetirlo, con las dos apps abiertas: `scripts/bench.sh --idle`, o con los tiempos `scripts/bench.sh --shottr-key <atajo>`, que usa
-el mouse y el teclado y reemplaza el clipboard.
-
-Dónde estaba la memoria: un ícono vacío en la barra de menú usa 10 MB. M3 usaba 19 al abrir y 32 después de capturar, casi todo por la
-ventana oculta de `ui`.
-
-Referencia de la prueba de viabilidad (no comparable todavía): abrir una imagen de 3456x1944 tarda 159 a 232 ms, guardar el PNG 175 a 195 ms, memoria 113 MB con la imagen cargada, binario 2,7 MB.
-
-## Sin verificar
-
-- Separación por sistema con `@target`.
-- Compilación en Windows (soporte `experimental` en Blood) y Linux (necesita Vulkan y `wgpu-native`).
-- Clipboard de imágenes de `ui` en Windows.
-- Grabación de pantalla desde Blood.
-- El PNG exportado pierde la resolución (DPI) y el perfil de color: `image.png.encode` solo escribe `IHDR`,
-  `IDAT` e `IEND`. Al pegar, una captura Retina podría verse al doble de tamaño. Se comprueba pegando una real.
-
-## Pendiente de decidir
-
-- Cuándo hacer público el repo. Ya decidido: licencia MIT, README en inglés y, por ahora, repo privado en GitHub.
