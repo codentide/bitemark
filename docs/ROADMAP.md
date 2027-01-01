@@ -84,7 +84,16 @@ Se verifica:
 4. Escape hace un solo paso por vez, y no se pierden marcas sin aviso.
 5. PrtSc se graba en Ajustes y se recuerda al reabrir la app.
 
-Lo prueba Marco: PrtSc con su teclado externo, después de sacárselo a Shottr.
+Lo prueba Marco antes de publicarla, en su Mac. Lo demás se probó con eventos simulados en una copia:
+
+- PrtSc con su teclado externo, después de sacárselo a Shottr, y una captura desde otra app con ese atajo.
+- Mover, agrandar y corregir con el mouse real, y dejar apretado Escape.
+- Cerrar con `⌘W`, `⌘Q` y Salir con marcas sin guardar, con una ventana y con dos.
+
+Límites conocidos:
+
+- Un cuadro seleccionado de menos de 22 puntos se agranda, pero no se mueve.
+- Con marcas sin guardar, macOS espera un rato y cancela el apagado. Visto solo en el código y en la guía de Apple.
 
 Fuera: elegir color o grosor, seleccionar varias marcas a la vez y cambiar el orden.
 
