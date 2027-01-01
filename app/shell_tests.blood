@@ -131,8 +131,8 @@ test "the menu, the timer of the system and the focus of Settings give their job
         assert d.jobs.is_empty()
         step(mut d, .Changed { win: .Settings, focused: true })
         step(mut d, .Quit)
-        assert d.jobs.len() == 2
-        assert d.jobs[0] == .AskAllowed && d.jobs[1] == .Quit
+        assert d.jobs.len() == 1
+        assert d.jobs[0] == .Quit
     }
 }
 
@@ -144,13 +144,39 @@ test "Settings opens once, and starts clean each time" {
         assert wants_dock(d)
         assert !d.panel.allowed
         d.panel.refused = .Some(.NotRegistered)
+        // The window keeps its size, so the screen in it does not change.
         assert !open_settings(mut d, true)
-        assert d.panel.allowed
+        assert !d.panel.allowed
+        d.panel.last_one = true
         assert d.panel.refused == .Some(.NotRegistered)
         step(mut d, .Closed(.Settings))
         assert !d.settings_open && !wants_dock(d)
         assert open_settings(mut d, true)
         assert d.panel.refused == .None
+        assert d.panel.allowed && !d.panel.last_one
+    }
+}
+
+test "a tick is stored, and the last one is not" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk()
+        let log: Vec<u32> = []
+        let _ = open_settings(mut d, true)
+        step(mut d, .Panel(.Toggle(.Show)))
+        assert d.jobs.len() == 1 && d.jobs[0] == .Wish(.Keep)
+        assert !do_wishes(mut d, mut log)
+        assert load("/config").after == After { show: false }
+        assert log.is_empty()
+        step(mut d, .Panel(.Toggle(.Copy)))
+        assert d.jobs.is_empty()
+        // It ends the recording, and the hotkey comes back.
+        step(mut d, .Panel(.Record))
+        let _ = do_wishes(mut d, mut log)
+        step(mut d, .Panel(.Toggle(.Save)))
+        assert d.jobs.len() == 2 && d.jobs[0] == .Wish(.Listen) && d.jobs[1] == .Wish(.Keep)
+        let _ = do_wishes(mut d, mut log)
+        assert log == [0u32, FIRST.code]
+        assert load("/config").after == After { show: false, save: true }
     }
 }
 
@@ -476,9 +502,10 @@ test "the Settings screen records a shortcut through its window" {
         w.input_with(mut d, .Key { key: .Char { ch: '7' }, mods: NEXT.mods }, settings_screen, app_step)
         assert d.jobs.len() == 2
         assert d.jobs[0] == .Wish(.Listen) && d.jobs[1] == .Wish(.Use(NEXT))
+        assert high == panel_height(d.panel)
         d.panel.allowed = false
-        assert settings_height(d.panel) == high
-        assert panel_height(d.panel) == high
+        assert settings_height(d.panel) > high
+        assert settings_height(d.panel) == panel_height(d.panel)
     }
 }
 
@@ -658,6 +685,9 @@ test "the menu answers after a capture, and a late choice to quit ends the progr
         step(mut d, .Menu)
         spin(mut d, mut runner, 1)?
         assert d.settings_open
+        spin(mut d, mut runner, 1)?
+        // The window of Settings uploads its mark.
+        assert d.settings_ready && d.panel.faces.check.raw != 0
         step(mut d, .Hotkey)
         spin(mut d, mut runner, 1)?
         click_menu(2)?

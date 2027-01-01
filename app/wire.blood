@@ -1,0 +1,110 @@
+namespace bitemark.app
+
+// The messages between the process that waits and the one that edits: one line each, a word and
+// its fields after tabs. The last field takes the rest of the line.
+
+/// What the editor is told. `saved` is empty or absolute, and `path` has no tab.
+@derive(Eq) pub enum ToEditor { Expect, Cancelled, Open { path: str, saved: str }, OpenFile, Paste, Settings { allowed: bool }, Held(bool), Quit }
+
+/// What the editor answers.
+@derive(Eq) pub enum ToResident { Got, Record, Listen, Use(Shortcut), Keep(Settings), Stay, Quit }
+
+pub fn editor_line(m: ToEditor) -> str {
+    match m {
+        .Expect => "expect",
+        .Cancelled => "cancelled",
+        .Open { path, saved } => "open\t$path\t$saved",
+        .OpenFile => "file",
+        .Paste => "paste",
+        .Settings { allowed } => "settings\t${written_flag(allowed)}",
+        .Held(held) => "held\t${written_flag(held)}",
+        .Quit => "quit",
+    }
+}
+
+/// None for a line that is not a message.
+pub fn editor_message(line: str) -> Option<ToEditor> {
+    match line {
+        "expect" => return .Some(.Expect),
+        "cancelled" => return .Some(.Cancelled),
+        "file" => return .Some(.OpenFile),
+        "paste" => return .Some(.Paste),
+        "quit" => return .Some(.Quit),
+        _ => {}
+    }
+    let .Some((word, rest)) = split_tab(line) else { return .None }
+    match word {
+        "open" => {
+            let .Some((path, saved)) = split_tab(rest) else { return .None }
+            // A tab inside the path leaves a `saved` that is not absolute.
+            if !saved.is_empty() && !saved.starts_with("/") { return .None }
+            .Some(.Open { path: path.clone(), saved: saved.clone() })
+        }
+        "settings" => {
+            let .Some(allowed) = read_flag(rest) else { return .None }
+            .Some(.Settings { allowed: allowed })
+        }
+        "held" => {
+            let .Some(held) = read_flag(rest) else { return .None }
+            .Some(.Held(held))
+        }
+        _ => .None,
+    }
+}
+
+pub fn resident_line(m: ToResident) -> str {
+    match m {
+        .Got => "got",
+        .Record => "record",
+        .Listen => "listen",
+        .Use(shortcut) => "use\t${written_shortcut(shortcut)}",
+        .Keep(s) => "keep\t${written_shortcut(s.shortcut)}\t${written_after(s.after)}\t${s.folder}",
+        .Stay => "stay",
+        .Quit => "quit",
+    }
+}
+
+/// None for a line that is not a message, or whose shortcut or steps are not valid.
+pub fn resident_message(line: str) -> Option<ToResident> {
+    match line {
+        "got" => return .Some(.Got),
+        "record" => return .Some(.Record),
+        "listen" => return .Some(.Listen),
+        "stay" => return .Some(.Stay),
+        "quit" => return .Some(.Quit),
+        _ => {}
+    }
+    let .Some((word, rest)) = split_tab(line) else { return .None }
+    match word {
+        "use" => {
+            let .Some(shortcut) = read_shortcut(rest) else { return .None }
+            .Some(.Use(shortcut))
+        }
+        "keep" => {
+            let .Some((keys, more)) = split_tab(rest) else { return .None }
+            let .Some((steps, folder)) = split_tab(more) else { return .None }
+            let .Some(shortcut) = read_shortcut(keys) else { return .None }
+            let .Some(after) = read_after(steps) else { return .None }
+            .Some(.Keep(Settings { shortcut: shortcut, folder: folder.clone(), after: after }))
+        }
+        _ => .None,
+    }
+}
+
+/// What comes before the first tab, and what follows it.
+priv fn split_tab(content: str) -> Option<(str, str)> {
+    let at = content.find("\t") catch { NotFound => return .None }
+    .Some((content[0..at].clone(), content[at + 1..content.len()].clone()))
+}
+
+priv fn written_flag(on: bool) -> str {
+    if on { "1" } else { "0" }
+}
+
+priv fn read_flag(content: str) -> Option<bool> {
+    match content {
+        "1" => .Some(true),
+        "0" => .Some(false),
+        _ => .None,
+    }
+}

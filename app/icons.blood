@@ -5,6 +5,8 @@ const ARROW_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2
 const FRAME_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,36H40A20,20,0,0,0,20,56V200a20,20,0,0,0,20,20H216a20,20,0,0,0,20-20V56A20,20,0,0,0,216,36Zm-4,160H44V60H212Z"/></svg>"#
 const TEXT_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M212,56V88a12,12,0,0,1-24,0V68H140V188h20a12,12,0,0,1,0,24H96a12,12,0,0,1,0-24h20V68H68V88a12,12,0,0,1-24,0V56A12,12,0,0,1,56,44H200A12,12,0,0,1,212,56Z"/></svg>"#
 const UNDO_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M236,144a68.07,68.07,0,0,1-68,68H80a12,12,0,0,1,0-24h88a44,44,0,0,0,0-88H61l27.52,27.51a12,12,0,0,1-17,17l-48-48a12,12,0,0,1,0-17l48-48a12,12,0,1,1,17,17L61,76H168A68.08,68.08,0,0,1,236,144Z"/></svg>"#
+/// The mark of a tick in Settings.
+const CHECK_SVG: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M232.5 80.5l-128 128a12 12 0 0 1-17 0l-56-56a12 12 0 0 1 17-17L96 183 215.5 63.5a12 12 0 0 1 17 17Z"/></svg>"#
 
 @derive(Copy, Eq) priv enum Icon { Arrow, Frame, Text, Undo }
 
@@ -49,6 +51,10 @@ priv fn icon_pixels(icon: Icon, side: u64, ink: bitemark.core.Rgb) -> Option<Vec
         .Text => TEXT_SVG,
         .Undo => UNDO_SVG,
     }
+    svg_pixels(document, side, ink)
+}
+
+priv fn svg_pixels(document: str, side: u64, ink: bitemark.core.Rgb) -> Option<Vec<u8>> {
     let data = std.bytes.of_str(document)
     let surface = svg.render(data.view_of(), side, side) catch {
         svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => return .None,
@@ -78,4 +84,12 @@ priv fn upload_icons(mut s: State, mut win: ui.Window, density: f32) needs { ui.
         }
     }
     s.icons = move icons
+}
+
+/// Uploads the mark of a tick for a screen with `density` pixels per point. The id is 0 when
+/// the image cannot be made.
+priv fn upload_check(mut win: ui.Window, density: f32) -> ui.ImageId needs { ui.WindowHost } {
+    let side = (CHECK_SIDE * density).round().to_u64()
+    let .Some(pixels) = svg_pixels(CHECK_SVG, side, BACKGROUND) else { return ui.ImageId { raw: 0 } }
+    win.upload_image(pixels.view_of(), side, side)
 }

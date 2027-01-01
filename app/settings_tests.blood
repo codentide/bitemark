@@ -66,15 +66,15 @@ test "a shortcut is shown with its modifiers in order" {
     assert shown(Shortcut { code: 122, mods: ui.Mods {} }) == ["F1"]
 }
 
-priv fn same(a: Settings, b: Settings) -> bool { a.shortcut == b.shortcut && a.folder == b.folder }
+priv fn same(a: Settings, b: Settings) -> bool { a == b }
 
 test "the settings go to a text and back" {
-    assert written_settings(Settings {}) == "shortcut=shift+cmd+2\n"
+    assert written_settings(Settings {}) == "shortcut=shift+cmd+2\nafter=show+copy\n"
     let set = Settings { shortcut: Shortcut { code: 11, mods: ui.Mods { ctrl: true, opt: true } }, folder: "/Users/a b/x=y " }
-    assert written_settings(set) == "shortcut=ctrl+opt+b\nfolder=/Users/a b/x=y \n"
+    assert written_settings(set) == "shortcut=ctrl+opt+b\nafter=show+copy\nfolder=/Users/a b/x=y \n"
     assert same(read_settings(written_settings(set)), set)
     let function = Settings { shortcut: Shortcut { code: 111, mods: ui.Mods {} } }
-    assert written_settings(function) == "shortcut=f12\n"
+    assert written_settings(function) == "shortcut=f12\nafter=show+copy\n"
     assert same(read_settings(written_settings(function)), function)
 }
 
@@ -86,6 +86,28 @@ test "reading never fails and keeps the defaults for what is wrong" {
     }
     assert read_settings("folder=relative/path\n").folder == ""
     assert read_settings("folder=\n").folder == ""
+}
+
+priv fn after(show: bool, copy: bool, save: bool) -> After { After { show: show, copy: copy, save: save } }
+
+/// The seven sets of ticks that a screen can have.
+priv fn sets() -> Vec<After> {
+    [after(true, false, false), after(false, true, false), after(false, false, true), after(true, true, false), after(true, false, true), after(false, true, true), after(true, true, true)]
+}
+
+test "what is done after a capture goes to its line and back" {
+    let names = ["show", "copy", "save", "show+copy", "show+save", "copy+save", "show+copy+save"]
+    let all = sets()
+    for i in 0..all.len() {
+        let set = Settings { after: all[i] }
+        assert written_settings(set) == "shortcut=shift+cmd+2\nafter=${names[i]}\n"
+        assert same(read_settings(written_settings(set)), set)
+    }
+    // A file of before has no such line.
+    assert read_settings("shortcut=f1\n").after == (After {})
+    for bad in ["", "paint", "save+paint", "save+", "Save", "+"] {
+        assert read_settings("after=$bad\n").after == (After {})
+    }
 }
 
 test "store creates the folder and load reads it back" {
@@ -252,11 +274,147 @@ test "the other buttons wish what they say" {
     assert last_wish(probe) == .SystemFolder
 }
 
+test "a tick changes what is done and wishes to keep it" {
+    let state = panel()
+    assert on_panel(mut state, .Toggle(.Save)) == .Keep
+    assert state.settings.after == after(true, true, true)
+    assert on_panel(mut state, .Toggle(.Show)) == .Keep
+    assert on_panel(mut state, .Toggle(.Copy)) == .Keep
+    assert state.settings.after == after(false, false, true)
+    assert !state.last_one
+}
+
+test "the last tick does not go off, until the next press" {
+    let state = panel()
+    state.settings.after = after(false, true, false)
+    state.refused = .Some(.NotRegistered)
+    assert on_panel(mut state, .Toggle(.Copy)) == .None
+    assert state.last_one && state.settings.after == after(false, true, false)
+    assert state.refused == .Some(.NotRegistered)
+    let row = after_row(state)
+    assert row.below == "Dejá al menos una activada." && row.below_ink == ACTION
+    assert on_panel(mut state, .Toggle(.Show)) == .Keep
+    assert !state.last_one && after_row(state).below_ink == IDLE
+    assert state.refused == .Some(.NotRegistered)
+    state.lang = .En
+    state.settings.after = after(true, false, false)
+    let _ = on_panel(mut state, .Toggle(.Show))
+    assert after_row(state).below == "Keep at least one on."
+}
+
+test "a press on a tick ends the recording" {
+    for start in [after(true, true, false), after(false, false, true)] {
+        let state = panel()
+        state.settings.after = start
+        let _ = on_panel(mut state, .Record)
+        let _ = on_panel(mut state, .Key { key: .Space, mods: ui.Mods {} })
+        let _ = on_panel(mut state, .Toggle(.Save))
+        assert !state.recording && state.refused.is_none()
+    }
+}
+
+test "the line below the ticks says what will happen" {
+    let es = ["Abre el editor. Copiás cuando quieras.", "Sin ventana: el ícono de arriba muerde cuando ya podés pegar.", "Sin ventana: el ícono de arriba muerde cuando se guardó.", "Ya podés pegar mientras se abre el editor.", "Guarda el original y abre el editor.", "Sin ventana: el ícono de arriba muerde cuando está lista.", "Copia y guarda el original, y abre el editor."]
+    let en = ["Opens the editor. Copy when you want.", "No window: the icon above bites when you can paste.", "No window: the icon above bites when it is saved.", "You can paste while the editor opens.", "Saves the original and opens the editor.", "No window: the icon above bites when it is ready.", "Copies and saves the original, and opens the editor."]
+    let all = sets()
+    for i in 0..all.len() {
+        assert after_text(strings(.Es), all[i]) == es[i]
+        assert after_text(strings(.En), all[i]) == en[i]
+    }
+}
+
+test "the height follows the permission and not the ticks" {
+    for lang in [Lang.En, Lang.Es] {
+        let given = panel(lang)
+        let lacking = panel(lang, false)
+        let high = panel_height(given)
+        let taller = panel_height(lacking)
+        assert rows(given).len() == 3 && rows(lacking).len() == 4
+        assert taller == high + EDGE_H + row_height(screen_row(lacking))
+        for set in sets() {
+            given.settings.after = set
+            lacking.settings.after = set
+            given.last_one = false
+            assert panel_height(given) == high && panel_height(lacking) == taller
+            given.last_one = true
+            assert panel_height(given) == high
+        }
+    }
+}
+
+priv fn press_tick(mut w: ui.Scene<PanelMsg>, mut s: Probe, key: str) {
+    let r = tick_node(mut w, key, "hit")
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    give(mut w, mut s, .Down { x: x, y: y })
+    give(mut w, mut s, .Up { x: x, y: y })
+}
+
+priv fn tick_node(mut w: ui.Scene<PanelMsg>, key: str, part: str) -> ui.Rect {
+    let .Some(r) = w.rect_of(ui.key("root").child("after").child("main").child("value").child(key).child(part)) else {
+        assert false
+        return ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    }
+    r
+}
+
+test "the box and its word are one button" {
+    let probe = Probe { panel: panel() }
+    probe.panel.faces.check = ui.ImageId { raw: 5 }
+    let w = window()
+    turn_of(mut w, probe)
+    let hit = tick_node(mut w, "save", "hit")
+    let .Some(square) = w.rect_of(ui.key("root").child("after").child("main").child("value").child("save").child("box").child("square")) else {
+        assert false
+        return
+    }
+    assert square.w == 18.0 && square.h == 18.0 && square.x == hit.x
+    assert w.rect_of(ui.key("root").child("after").child("main").child("value").child("save").child("check").child("image")).is_none()
+    let .Some(check) = w.rect_of(ui.key("root").child("after").child("main").child("value").child("show").child("check").child("image")) else {
+        assert false
+        return
+    }
+    assert check.w == 14.0 && check.h == 14.0
+    // On the word, far from the box.
+    let x = hit.x + hit.w - 4.0
+    let y = hit.y + hit.h / 2.0
+    give(mut w, mut probe, .Down { x: x, y: y })
+    give(mut w, mut probe, .Up { x: x, y: y })
+    assert last_wish(probe) == .Keep && probe.panel.settings.after.save
+    // On the box.
+    let left = tick_node(mut w, "show", "hit").x + 9.0
+    give(mut w, mut probe, .Down { x: left, y: y })
+    give(mut w, mut probe, .Up { x: left, y: y })
+    assert !probe.panel.settings.after.show
+    press_tick(mut w, mut probe, "copy")
+    assert !probe.panel.settings.after.copy
+    press_tick(mut w, mut probe, "save")
+    assert probe.panel.last_one && probe.panel.settings.after.save
+}
+
+test "the three ticks fit their row, 18 apart" {
+    for lang in [Lang.En, Lang.Es] {
+        let probe = Probe { panel: panel(lang) }
+        let w = window()
+        turn_of(mut w, probe)
+        let show = tick_node(mut w, "show", "hit")
+        let copy = tick_node(mut w, "copy", "hit")
+        let save = tick_node(mut w, "save", "hit")
+        assert show.x == 192.0 && copy.x == show.x + show.w + 18.0 && save.x == copy.x + copy.w + 18.0
+        assert save.x + save.w <= PANEL_W - SIDE_PAD
+        for set in sets() {
+            assert wrapped(after_text(strings(lang), set)).len() <= 2
+        }
+        assert wrapped(strings(lang).keep_one).len() == 1
+    }
+}
+
 priv fn words_of(value: Value) -> str {
     match value {
         .Keys(keys) => std.text.join(keys, " "),
         .Recording(hint) => hint.clone(),
         .Words { content, .. } => content.clone(),
+        .Ticks(after) => written_after(after),
     }
 }
 
@@ -273,11 +431,11 @@ priv fn said(p: Panel) -> str {
 test "the screen says each state in Spanish" {
     let words = bitemark.platform.system_words(true)
     let state = panel()
-    assert said(state) == "Atajo|⇧ ⌘ 2|Cambiar|Captura desde cualquier app.\nCarpeta|~/media/captures|Elegir…|${words.system_folder}\nGrabar pantalla|permitido||\n"
+    assert said(state) == "Atajo|⇧ ⌘ 2|Cambiar|Captura desde cualquier app.\nAl capturar|show+copy||Ya podés pegar mientras se abre el editor.\nCarpeta|~/media/captures|Elegir…|${words.system_folder}\n"
     state.recording = true
     state.settings.folder = "/shots"
     state.allowed = false
-    assert said(state) == "Atajo|apretá las teclas…|Cancelar|Escape cancela.\nCarpeta|/shots|${words.use_system_folder}|Elegida por vos.\nGrabar pantalla|falta el permiso|Abrir permisos|${words.without_permission}\n"
+    assert said(state) == "Atajo|apretá las teclas…|Cancelar|Escape cancela.\nAl capturar|show+copy||Ya podés pegar mientras se abre el editor.\nCarpeta|/shots|${words.use_system_folder}|Elegida por vos.\nGrabar pantalla|falta el permiso|Abrir permisos|${words.without_permission}\n"
     assert strings(.Es).settings == "Ajustes"
     for (refused, line) in [(Refusal.NeedsModifier, "Usá dos o más antes de la letra, como ⇧⌘."), (Refusal.NotAKey, "Terminá con una letra, un número o F1 a F12."), (Refusal.Taken, words.shortcut_taken.clone()), (Refusal.NotRegistered, "No se pudo usar esa combinación."), (Refusal.NotStored, "No se pudo guardar el ajuste.")] {
         state.refused = .Some(refused)
@@ -289,11 +447,11 @@ test "the screen says each state in Spanish" {
 test "the screen says each state in English" {
     let words = bitemark.platform.system_words(false)
     let state = panel(.En)
-    assert said(state) == "Shortcut|⇧ ⌘ 2|Change|Captures from any app.\nFolder|~/media/captures|Choose…|${words.system_folder}\nScreen recording|allowed||\n"
+    assert said(state) == "Shortcut|⇧ ⌘ 2|Change|Captures from any app.\nAfter capture|show+copy||You can paste while the editor opens.\nFolder|~/media/captures|Choose…|${words.system_folder}\n"
     state.recording = true
     state.settings.folder = "/shots"
     state.allowed = false
-    assert said(state) == "Shortcut|press the keys…|Cancel|Escape cancels.\nFolder|/shots|${words.use_system_folder}|Chosen by you.\nScreen recording|missing permission|Open permissions|${words.without_permission}\n"
+    assert said(state) == "Shortcut|press the keys…|Cancel|Escape cancels.\nAfter capture|show+copy||You can paste while the editor opens.\nFolder|/shots|${words.use_system_folder}|Chosen by you.\nScreen recording|missing permission|Open permissions|${words.without_permission}\n"
     assert strings(.En).settings == "Settings"
     for (refused, line) in [(Refusal.NeedsModifier, "Use two or more before the letter, like ⇧⌘."), (Refusal.NotAKey, "End with a letter, a number or F1 to F12."), (Refusal.Taken, words.shortcut_taken.clone()), (Refusal.NotRegistered, "That combination could not be used."), (Refusal.NotStored, "The setting could not be saved.")] {
         state.refused = .Some(refused)
@@ -327,6 +485,10 @@ test "nothing is cut at the width of the screen" {
                     .Keys(_) => {}
                     .Recording(hint) => assert text_w(hint, NAME_PT) + 16.0 <= room,
                     .Words { content, .. } => assert text_w(content, NAME_PT) <= room,
+                    .Ticks(_) => {
+                        let text = strings(lang)
+                        assert tick_w(text.show) + tick_w(text.copy) + tick_w(text.save) + 2.0 * TICKS_GAP <= room
+                    }
                 }
                 for line in wrapped(row.below) {
                     assert text_w(line, SOFT_PT) <= PANEL_W - 2.0 * SIDE_PAD - NAME_W - COLUMN_GAP
@@ -338,7 +500,8 @@ test "nothing is cut at the width of the screen" {
             let button = node(mut w, "shortcut", "main", "change")
             assert button.x + button.w == PANEL_W - 26.0
             assert node(mut w, "shortcut", "main", "value").x == 192.0
-            let .Some(last) = w.rect_of(ui.key("root").child("screen")) else {
+            let lowest = if probe.panel.allowed { "folder" } else { "screen" }
+            let .Some(last) = w.rect_of(ui.key("root").child(lowest)) else {
                 assert false
                 return
             }

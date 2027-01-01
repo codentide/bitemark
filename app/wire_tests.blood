@@ -1,0 +1,62 @@
+namespace bitemark.app
+
+priv fn chosen() -> Settings {
+    Settings { shortcut: Shortcut { code: 11, mods: ui.Mods { ctrl: true, opt: true } }, folder: "/Users/a b/x\ty ", after: After { save: true } }
+}
+
+test "each message to the editor is a line, and reads back" {
+    let cases: Vec<(ToEditor, str)> = [
+        (.Expect, "expect"),
+        (.Cancelled, "cancelled"),
+        (.Open { path: "/tmp/a b.png", saved: "" }, "open\t/tmp/a b.png\t"),
+        (.Open { path: "/tmp/a.png", saved: "/shots/x\ty.png" }, "open\t/tmp/a.png\t/shots/x\ty.png"),
+        (.OpenFile, "file"),
+        (.Paste, "paste"),
+        (.Settings { allowed: true }, "settings\t1"),
+        (.Settings { allowed: false }, "settings\t0"),
+        (.Held(true), "held\t1"),
+        (.Held(false), "held\t0"),
+        (.Quit, "quit"),
+    ]
+    for i in 0..cases.len() {
+        let .Some((message, line)) = cases.get_cloned(i) else {
+            assert false
+            return
+        }
+        assert editor_line(message) == line
+        assert editor_message(line) == .Some(message)
+    }
+}
+
+test "each message to the resident is a line, and reads back" {
+    let cases: Vec<(ToResident, str)> = [
+        (.Got, "got"),
+        (.Record, "record"),
+        (.Listen, "listen"),
+        (.Use(FIRST), "use\tshift+cmd+2"),
+        (.Keep(Settings {}), "keep\tshift+cmd+2\tshow+copy\t"),
+        (.Keep(chosen()), "keep\tctrl+opt+b\tshow+copy+save\t/Users/a b/x\ty "),
+        (.Stay, "stay"),
+        (.Quit, "quit"),
+    ]
+    for i in 0..cases.len() {
+        let .Some((message, line)) = cases.get_cloned(i) else {
+            assert false
+            return
+        }
+        assert resident_line(message) == line
+        assert resident_message(line) == .Some(message)
+    }
+}
+
+test "any other line to the editor reads as none" {
+    for line in ["", "got", "Expect", "expect\t", "quit\t1", "open", "open\t/a", "open\t/a\tb.png", "open\t/a\tb\t/c", "settings", "settings\t", "settings\t2", "settings\t1\t", "held", "held\ttrue"] {
+        assert editor_message(line).is_none()
+    }
+}
+
+test "any other line to the resident reads as none, and a bad shortcut too" {
+    for line in ["", "expect", "got\t", "use", "use\t", "use\tcmd+c", "use\tshift+cmd+4", "use\tshift+cmd+2\t", "keep", "keep\tshift+cmd+2", "keep\tshift+cmd+2\tcopy", "keep\tcmd+c\tcopy\t", "keep\t\tcopy\t", "keep\tshift+cmd+2\t\t", "keep\tshift+cmd+2\tpaint\t/x"] {
+        assert resident_message(line).is_none()
+    }
+}

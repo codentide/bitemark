@@ -1,7 +1,15 @@
 namespace bitemark.app
 
+/// What is done with a capture. At least one is on.
+@derive(Copy, Eq) pub struct After { pub show: bool = true, pub copy: bool = true, pub save: bool = false }
+
+@derive(Copy, Eq) pub enum Step { Show, Copy, Save }
+
 /// An empty `folder` is the one of the system.
-pub struct Settings { pub shortcut: Shortcut = FIRST, pub folder: str = "" }
+@derive(Eq) pub struct Settings { pub shortcut: Shortcut = FIRST, pub folder: str = "", pub after: After = After {} }
+
+/// The steps in their order, with their names in the settings file and in the messages.
+const STEPS: [(Step, str); 3] = [(.Show, "show"), (.Copy, "copy"), (.Save, "save")]
 
 const SETTINGS_FILE: str = "settings"
 
@@ -10,7 +18,9 @@ pub fn read_settings(content: str) -> Settings {
     let out = Settings {}
     for line in content.lines() {
         if line.starts_with("shortcut=") {
-            out.shortcut = read_shortcut(line["shortcut=".len()..line.len()])
+            out.shortcut = read_shortcut(line["shortcut=".len()..line.len()]) ?? FIRST
+        } else if line.starts_with("after=") {
+            out.after = read_after(line["after=".len()..line.len()]) ?? (After {})
         } else if line.starts_with("folder=/") {
             out.folder = line["folder=".len()..line.len()].clone()
         }
@@ -18,8 +28,50 @@ pub fn read_settings(content: str) -> Settings {
     out
 }
 
-/// `FIRST` for a text that is not a shortcut, or one that `judge` refuses.
-priv fn read_shortcut(content: str) -> Shortcut {
+priv fn is_on(after: After, step: Step) -> bool {
+    match step {
+        .Show => after.show,
+        .Copy => after.copy,
+        .Save => after.save,
+    }
+}
+
+priv fn set_step(mut after: After, step: Step, on: bool) {
+    match step {
+        .Show => after.show = on,
+        .Copy => after.copy = on,
+        .Save => after.save = on,
+    }
+}
+
+/// None for an unknown name, or for no name at all.
+priv fn read_after(content: str) -> Option<After> {
+    let out = After { show: false, copy: false, save: false }
+    for part in content.split("+") {
+        let known = false
+        for (step, name) in STEPS {
+            if part == name {
+                set_step(mut out, step, true)
+                known = true
+            }
+        }
+        if !known { return .None }
+    }
+    .Some(out)
+}
+
+priv fn written_after(after: After) -> str {
+    let out = ""
+    for (step, name) in STEPS {
+        if !is_on(after, step) { continue }
+        if !out.is_empty() { out.push("+") }
+        out.push(name)
+    }
+    out
+}
+
+/// None for a text that is not a shortcut, or one that `judge` refuses.
+priv fn read_shortcut(content: str) -> Option<Shortcut> {
     let parts = content.split("+")
     let mods = ui.Mods {}
     for i in 0..parts.len() - 1 {
@@ -28,7 +80,7 @@ priv fn read_shortcut(content: str) -> Shortcut {
             "opt" => mods.opt = true,
             "shift" => mods.shift = true,
             "cmd" => mods.cmd = true,
-            _ => return FIRST,
+            _ => return .None,
         }
     }
     let name = parts[parts.len() - 1]
@@ -40,11 +92,11 @@ priv fn read_shortcut(content: str) -> Shortcut {
             ui.KeyIn.F { n: function_number(name) }
         }
         return match judge(key, mods) {
-            .Good(good) => good,
-            .NeedsModifier | .NotAKey | .Taken => FIRST,
+            .Good(good) => .Some(good),
+            .NeedsModifier | .NotAKey | .Taken => .None,
         }
     }
-    FIRST
+    .None
 }
 
 priv fn function_number(name: str) -> u8 {
@@ -54,17 +106,20 @@ priv fn function_number(name: str) -> u8 {
     0
 }
 
-pub fn written_settings(s: Settings) -> str {
-    let out = "shortcut="
-    let mods = s.shortcut.mods
-    if mods.ctrl { out.push("ctrl+") }
-    if mods.opt { out.push("opt+") }
-    if mods.shift { out.push("shift+") }
-    if mods.cmd { out.push("cmd+") }
+priv fn written_shortcut(s: Shortcut) -> str {
+    let out = ""
+    if s.mods.ctrl { out.push("ctrl+") }
+    if s.mods.opt { out.push("opt+") }
+    if s.mods.shift { out.push("shift+") }
+    if s.mods.cmd { out.push("cmd+") }
     for (code, name, _) in KEYS {
-        if code == s.shortcut.code { out.push(name) }
+        if code == s.code { out.push(name) }
     }
-    out.push("\n")
+    out
+}
+
+pub fn written_settings(s: Settings) -> str {
+    let out = "shortcut=${written_shortcut(s.shortcut)}\nafter=${written_after(s.after)}\n"
     if !s.folder.is_empty() { out.push("folder=${s.folder}\n") }
     out
 }
@@ -91,6 +146,8 @@ pub struct Panel {
     pub allowed: bool,
     pub recording: bool = false,
     pub refused: Option<Refusal> = .None,
+    /// The last step that is on was pressed. Apart from `refused`, which it must not erase.
+    pub last_one: bool = false,
     pub faces: Faces,
     pub lang: Lang,
 }
@@ -98,10 +155,10 @@ pub struct Panel {
 @derive(Copy, Eq) pub enum Refusal { NeedsModifier, NotAKey, Taken, NotRegistered, NotStored }
 
 /// `Stop` says that the keys of a new shortcut can no longer arrive.
-@derive(Copy, Eq) pub enum PanelMsg { Record, Key { key: ui.KeyIn, mods: ui.Mods }, Stop, PickFolder, SystemFolder, OpenPrivacy }
+@derive(Copy, Eq) pub enum PanelMsg { Record, Key { key: ui.KeyIn, mods: ui.Mods }, Stop, PickFolder, SystemFolder, OpenPrivacy, Toggle(Step) }
 
 /// What the app has to do after a message.
-@derive(Copy, Eq) pub enum Wish { None, Listen, Use(Shortcut), PickFolder, SystemFolder, OpenPrivacy }
+@derive(Copy, Eq) pub enum Wish { None, Listen, Use(Shortcut), PickFolder, SystemFolder, OpenPrivacy, Keep }
 
 pub fn on_panel(mut p: Panel, msg: PanelMsg) -> Wish {
     match msg {
@@ -125,7 +182,21 @@ pub fn on_panel(mut p: Panel, msg: PanelMsg) -> Wish {
             let _ = stop(mut p)
             .OpenPrivacy
         }
+        .Toggle(step) => {
+            let _ = stop(mut p)
+            toggle(mut p, step)
+        }
     }
+}
+
+/// The last step that is on does not go off: a capture has to end somewhere.
+priv fn toggle(mut p: Panel, step: Step) -> Wish {
+    let next = p.settings.after
+    set_step(mut next, step, !is_on(next, step))
+    p.last_one = !(next.show || next.copy || next.save)
+    if p.last_one { return .None }
+    p.settings.after = next
+    .Keep
 }
 
 /// True when it was recording.
@@ -174,10 +245,16 @@ const SOFT_PT: f32 = 12.0
 const ACTION_PT: f32 = 13.0
 /// The advance of a character of the monospace font, in ems.
 const ADVANCE: f32 = 0.6
+const TICK_BOX: f32 = 18.0
+const TICK_GAP: f32 = 8.0
+/// Between two ticks.
+const TICKS_GAP: f32 = 18.0
+const CHECK_SIDE: f32 = 14.0
 
 priv enum Value {
     Keys(Vec<str>),
     Recording(str),
+    Ticks(After),
     Words { content: str, ink: bitemark.core.Rgb },
 }
 
@@ -190,12 +267,16 @@ priv struct Row {
     value: Value,
     action: Option<Action> = .None,
     below: str = "",
+    /// The lines kept for `below`, also when it needs fewer.
+    room: u64 = 0,
     below_ink: bitemark.core.Rgb = IDLE,
     missing: bool = false,
 }
 
 priv fn rows(p: Panel) -> Vec<Row> {
-    [shortcut_row(p), folder_row(p), screen_row(p)]
+    let out: Vec<Row> = [shortcut_row(p), after_row(p), folder_row(p)]
+    if !p.allowed { out.push(screen_row(p)) }
+    out
 }
 
 priv fn shortcut_row(p: Panel) -> Row {
@@ -214,6 +295,31 @@ priv fn shortcut_row(p: Panel) -> Row {
     }
     let action = Action { key: "change", label: move label, main: false, msg: .Record }
     Row { key: "shortcut", name: text.shortcut.clone(), value: move value, action: .Some(move action), below: move below, below_ink: ink }
+}
+
+priv fn after_text(text: Strings, after: After) -> str {
+    let found = if after.show {
+        if after.copy {
+            if after.save { text.after_all } else { text.after_show_copy }
+        } else if after.save {
+            text.after_show_save
+        } else {
+            text.after_show
+        }
+    } else if after.copy {
+        if after.save { text.after_copy_save } else { text.after_copy }
+    } else {
+        text.after_save
+    }
+    found.clone()
+}
+
+priv fn after_row(p: Panel) -> Row {
+    let text = strings(p.lang)
+    let name = text.after_capture.clone()
+    let (below, ink) = if p.last_one { (text.keep_one.clone(), ACTION) } else { (after_text(text, p.settings.after), IDLE) }
+    // Half of the texts need two lines, and the window keeps its size.
+    Row { key: "after", name: move name, value: .Ticks(p.settings.after), below: move below, room: 2, below_ink: ink }
 }
 
 priv fn folder_row(p: Panel) -> Row {
@@ -235,9 +341,6 @@ priv fn folder_row(p: Panel) -> Row {
 priv fn screen_row(p: Panel) -> Row {
     let text = strings(p.lang)
     let name = text.screen_recording.clone()
-    if p.allowed {
-        return Row { key: "screen", name: move name, value: .Words { content: text.allowed.clone(), ink: GOOD } }
-    }
     let words = bitemark.platform.system_words(p.lang == .Es)
     let action = Action { key: "privacy", label: text.open_permissions.clone(), main: true, msg: .OpenPrivacy }
     let value = Value.Words { content: text.missing_permission.clone(), ink: TEXT }
@@ -308,7 +411,7 @@ priv fn wrapped(content: str) -> Vec<str> {
 priv fn row_height(row: Row) -> f32 {
     let main = 2.0 * ROW_PAD + BUTTON_H
     if row.below.is_empty() { return main }
-    main + ROW_GAP + wrapped(row.below).len().to_f32() * SOFT_H
+    main + ROW_GAP + std.num.max(wrapped(row.below).len(), row.room).to_f32() * SOFT_H
 }
 
 pub fn panel_height(p: Panel) -> f32 {
@@ -333,7 +436,7 @@ pub fn draw_panel(p: Panel, mut v: ui.View<PanelMsg>) {
         let all = rows(p)
         for i in 0..all.len() {
             if i > 0 { separator(mut v, i) }
-            panel_row(mut v, all[i], p.faces, p.recording)
+            panel_row(mut v, all[i], p.faces, p.recording, p.lang)
         }
     }
 }
@@ -350,7 +453,7 @@ priv fn label(mut v: ui.View<PanelMsg>, key: str, content: str, ink: bitemark.co
     v.text(key, content, st)
 }
 
-priv fn panel_row(mut v: ui.View<PanelMsg>, row: Row, faces: Faces, recording: bool) {
+priv fn panel_row(mut v: ui.View<PanelMsg>, row: Row, faces: Faces, recording: bool, lang: Lang) {
     let ground = v.style(ui.Style { bg: .Some(color(if row.missing { ERROR_GROUND } else { BACKGROUND })) })
     let pad = ui.Insets { left: SIDE_PAD, right: SIDE_PAD, top: ROW_PAD, bottom: ROW_PAD }
     v.col(row.key, ui.Box { w: .Fill, h: .Fixed { pt: row_height(row) }, gap: ROW_GAP, pad: pad, style: ground }) { mut v =>
@@ -358,7 +461,7 @@ priv fn panel_row(mut v: ui.View<PanelMsg>, row: Row, faces: Faces, recording: b
             v.col("name", ui.Box { w: .Fixed { pt: NAME_W } }) { mut v =>
                 label(mut v, "text", row.name.clone(), TEXT, faces.regular, NAME_PT)
             }
-            value(mut v, row.value, faces.regular)
+            value(mut v, row.value, faces, lang)
             if row.action is .Some(action) { button(mut v, action, faces, recording) }
         }
         if !row.below.is_empty() {
@@ -375,7 +478,8 @@ priv fn panel_row(mut v: ui.View<PanelMsg>, row: Row, faces: Faces, recording: b
     }
 }
 
-priv fn value(mut v: ui.View<PanelMsg>, content: Value, face: u8) {
+priv fn value(mut v: ui.View<PanelMsg>, content: Value, faces: Faces, lang: Lang) {
+    let face = faces.regular
     let box = ui.Box { w: .Fill, h: .Fixed { pt: BUTTON_H }, gap: KEY_GAP, align: .Center }
     match content {
         .Keys(keys) => {
@@ -393,6 +497,52 @@ priv fn value(mut v: ui.View<PanelMsg>, content: Value, face: u8) {
         }
         .Words { content: words, ink } => {
             v.row("value", box) { mut v => label(mut v, "text", words.clone(), ink, face, NAME_PT) }
+        }
+        .Ticks(after) => {
+            let text = strings(lang)
+            v.row("value", ui.Box { gap: TICKS_GAP, ..box }) { mut v =>
+                tick_box(mut v, "show", text.show.clone(), after.show, faces, .Show)
+                tick_box(mut v, "copy", text.copy.clone(), after.copy, faces, .Copy)
+                tick_box(mut v, "save", text.save.clone(), after.save, faces, .Save)
+            }
+        }
+    }
+}
+
+priv fn tick_w(word: str) -> f32 { TICK_BOX + TICK_GAP + text_w(word, NAME_PT) }
+
+/// A box with its check and its word, all of it one button.
+priv fn tick_box(mut v: ui.View<PanelMsg>, key: str, word: str, on: bool, faces: Faces, step: Step) {
+    let none = Option.Some(ui.Color.clear())
+    let clear = v.style(ui.Style { bg: none, hover_bg: none, pressed_bg: none })
+    let width = tick_w(word)
+    // A stack ignores vertical alignment: what is inside is placed by its padding.
+    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: BUTTON_H } }) { mut v =>
+        v.button_box("hit", "", .Fixed { pt: width }, .Fixed { pt: BUTTON_H }, clear, PanelMsg.Toggle(step))
+        let hit = v.last_id()
+        v.describe_label(word)
+        v.describe_switch(on)
+        let hovered = v.is_hovered(hit)
+        let look = if on {
+            ui.Style { radius: 2.0, bg: .Some(color(if hovered { ACTION_HOVER } else { ACTION })) }
+        } else {
+            ui.Style { radius: 2.0, border: .Some(color(if hovered { TEXT } else { OFF })), border_w: 1.0 }
+        }
+        let st = v.style(look)
+        let top = (BUTTON_H - TICK_BOX) / 2.0
+        v.col("box", ui.Box { pad: ui.Insets { top: top } }) { mut v =>
+            v.rect("square", ui.Box { w: .Fixed { pt: TICK_BOX }, h: .Fixed { pt: TICK_BOX }, style: st })
+        }
+        if on && faces.check.raw != 0 {
+            let inset = (TICK_BOX - CHECK_SIDE) / 2.0
+            v.col("check", ui.Box { pad: ui.Insets { left: inset, top: top + inset } }) { mut v =>
+                v.image("image", ui.Size { w: CHECK_SIDE, h: CHECK_SIDE }, faces.check)
+            }
+        }
+        v.row("word", ui.Box { h: .Fixed { pt: BUTTON_H }, align: .Center, pad: ui.Insets { left: TICK_BOX + TICK_GAP } }) { mut v =>
+            label(mut v, "text", word.clone(), TEXT, faces.regular, NAME_PT)
+            // The button already says it.
+            v.decorative()
         }
     }
 }

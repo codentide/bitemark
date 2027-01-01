@@ -857,6 +857,21 @@ test "an icon has its color everywhere and its shape in the alpha" {
     }
 }
 
+test "the mark of a tick is drawn in the color of the ground" {
+    let .Some(pixels) = svg_pixels(CHECK_SVG, 28, BACKGROUND) else {
+        assert false
+        return
+    }
+    let solid: u64 = 0
+    for i in 0..28 * 28 {
+        assert pixels[i * 4] == BACKGROUND.r
+        if pixels[i * 4 + 3] == 255 { solid += 1 }
+    }
+    // A stroke: some of the box, far from all of it.
+    assert solid > 28 && solid < 28 * 28 / 2
+    assert pixels[3] == 0
+}
+
 test "the mat has a dot of 2 by 2 in each cell of 16" {
     let (pixels, side) = dot_pixels(1.0)
     assert side == TILE

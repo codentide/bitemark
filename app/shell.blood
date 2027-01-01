@@ -33,7 +33,6 @@ pub enum Start { Resident, Once(image.Image) }
     Paste,
     ToggleLogin,
     OpenSettings,
-    AskAllowed,
     Wish(Wish),
     Quit,
 }
@@ -148,7 +147,7 @@ priv fn find(d: Desk, id: u64) -> Option<u64> {
 priv fn blocks(job: Job) -> bool {
     match job {
         .Capture(_) | .OpenFile | .Wish(.PickFolder) => true,
-        .Paste | .ToggleLogin | .OpenSettings | .AskAllowed | .Wish(_) | .Quit => false,
+        .Paste | .ToggleLogin | .OpenSettings | .Wish(_) | .Quit => false,
     }
 }
 
@@ -189,11 +188,13 @@ priv fn tell_hotkey(mut d: Desk) {
 
 /// True when Settings was not open and now has to be.
 priv fn open_settings(mut d: Desk, allowed: bool) -> bool {
-    d.panel.allowed = allowed
+    // The window keeps its size, so `allowed` stays as it was when it opened.
     if d.settings_open { return false }
+    d.panel.allowed = allowed
     d.settings_open = true
     d.panel.recording = false
     d.panel.refused = .None
+    d.panel.last_one = false
     tell_hotkey(mut d)
     d.wake = true
     true
@@ -315,9 +316,7 @@ priv fn on_app(mut d: Desk, move msg: AppMsg, mut cmds: ui.Cmds<AppMsg>) {
         }
         AppMsg.Closed(win) => close_window(mut d, win),
         AppMsg.Changed { win, focused } => {
-            if win == .Settings {
-                if focused { ask(mut d, .AskAllowed) } else { edit_panel(mut d, .Stop) }
-            }
+            if win == .Settings && !focused { edit_panel(mut d, .Stop) }
         }
         AppMsg.OpenSettings => ask(mut d, .OpenSettings),
         AppMsg.Quit => ask(mut d, .Quit),
@@ -416,6 +415,7 @@ priv fn grant(mut d: Desk, wish: Wish, hold: |Option<Shortcut>| -> bool) -> bool
             keep(mut d)
             return true
         }
+        .Keep => keep(mut d),
         .PickFolder => {
             let folders = ui.desktop.OpenFileOptions { can_choose_files: false, can_choose_directories: true }
             let chosen = picked(mut d, folders)
@@ -616,7 +616,6 @@ priv fn act(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, job: Job, fonts
             update_menu(d)
         }
         .OpenSettings => show_settings(mut d, mut runner),
-        .AskAllowed => d.panel.allowed = System.screen_allowed(),
         .Wish(wish) => {
             if wish == .PickFolder { System.bring_forward() }
             let renamed = grant(mut d, wish) { wanted => hold_hotkey(mut runner, wanted) }
@@ -694,12 +693,14 @@ priv fn tend(mut e: Editor, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bitem
     changed
 }
 
-/// Registers the fonts in the window of Settings.
+/// Registers the fonts and the images in the window of Settings.
 priv fn panel_faces(mut p: Panel, mut win: ui.Window, fonts: bitemark.platform.Fonts) needs { ui.WindowHost } {
     let bold = ui.FACE_USER
     let regular = ui.FACE_USER + 1u8
     if add_face(mut win, bold, fonts.bold.path, 3u8) { p.faces.bold = bold }
     if add_face(mut win, regular, fonts.regular, 0u8) { p.faces.regular = regular }
+    let density: f32 = if win.window_display() is .Some(display) { display.scale } else { 2.0 }
+    p.faces.check = upload_check(mut win, if density > 0.0 { density } else { 2.0 })
 }
 
 priv fn tend_all(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bitemark.platform.Fonts) needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host, ui.WindowHost, System } {
@@ -742,19 +743,7 @@ priv fn editor_spec(s: State, id: u64, area: ui.Rect, top_left: bool) -> ui.app.
     ui.app.WindowSpec { kind: kind, capacity: 1024 }
 }
 
-/// The height of the window of Settings, with room for the taller screen, the one that lacks the
-/// permission: the window keeps its size when that changes.
-priv fn settings_height(p: Panel) -> f32 {
-    let missing = Panel {
-        settings: Settings { shortcut: p.settings.shortcut, folder: p.settings.folder.clone() },
-        system_folder: p.system_folder.clone(),
-        home: p.home.clone(),
-        allowed: false,
-        faces: p.faces,
-        lang: p.lang,
-    }
-    panel_height(missing)
-}
+priv fn settings_height(p: Panel) -> f32 { panel_height(p) }
 
 /// Whether some editor shows a status, which the timer ages.
 priv fn telling(d: Desk) -> bool {

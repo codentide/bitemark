@@ -34,7 +34,7 @@ pub struct Preview { pub text: str, pub px: i64, pub cut: u64, pub id: ui.ImageI
 pub struct Stale { pub keep: u64, pub release: Vec<ui.ImageId>, pub fresh: Vec<Preview> }
 
 /// The window face of each weight of the fonts. The defaults are faces the window already has.
-@derive(Copy) pub struct Faces { pub regular: u8 = 0u8, pub bold: u8 = ui.FACE_BOLD }
+@derive(Copy) pub struct Faces { pub regular: u8 = 0u8, pub bold: u8 = ui.FACE_BOLD, pub check: ui.ImageId = ui.ImageId { raw: 0 } }
 
 /// UI state. Annotations are in image pixel coordinates, so export needs no conversion.
 /// `w` and `h` are the size of the capture in points, and `win` the size of the window.
@@ -218,9 +218,9 @@ priv fn foot(s: State, mut v: ui.View<Msg>) {
             note(mut v, "size", size_label(s), TEXT, face)
             note(mut v, "zoom", zoom_label(s), IDLE, face)
             if s.saved {
-                note(mut v, "state", text.saved.clone(), GOOD, face)
+                note(mut v, "state", text.saved.clone(), IDLE, face)
             } else {
-                note(mut v, "state", text.not_saved.clone(), WARN, face)
+                note(mut v, "state", text.not_saved.clone(), TEXT, face)
             }
             v.rect("gap", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
             v.row("keys", ui.Box { w: .Hug, gap: SHORTCUT_GAP, align: .Center }) { mut v =>
