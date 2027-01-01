@@ -63,12 +63,29 @@ pub struct State {
     pub faces: Faces = Faces {},
     pub typing: Option<Typing> = .None,
     pub previews: Vec<Preview> = [],
+    /// Whether the marks of the document are in a file.
+    pub saved: bool = false,
+    /// The name of the last file saved.
+    pub file: str = "",
+    /// Where files are saved. Empty is the current folder.
+    pub folder: str = "",
+    /// Pixels per point of the screen.
+    pub density: f32 = 2.0,
 }
 
 /// The height of a unified toolbar of the system, which centers the window buttons in it.
 const BAR_H: f32 = 52.0
 /// The line that closes the bar, part of its height.
 const EDGE_H: f32 = 1.0
+/// The bar at the bottom of the window, its top line included.
+const FOOT_H: f32 = 32.0
+const FOOT_PAD: f32 = 26.0
+const FOOT_GAP: f32 = 20.0
+const FOOT_PT: f32 = 12.0
+const SHORTCUT_GAP: f32 = 16.0
+const KEY_GAP: f32 = 6.0
+const KEY_PAD: f32 = 5.0
+const KEY_H: f32 = 18.0
 /// Distance between the dots of the mat, and side of the image that holds them, both in points.
 const CELL: u64 = 16
 const TILE: u64 = 512
@@ -119,7 +136,8 @@ priv fn shape(s: State, line: bitemark.core.Line) -> Option<bitemark.core.Annota
 }
 
 priv fn mat_size(s: State) -> ui.Size {
-    ui.Size { w: s.win.w, h: if s.win.h > BAR_H { s.win.h - BAR_H } else { 0.0 } }
+    let taken = BAR_H + FOOT_H
+    ui.Size { w: s.win.w, h: if s.win.h > taken { s.win.h - taken } else { 0.0 } }
 }
 
 /// Where the capture starts inside the mat.
@@ -157,6 +175,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { pad: ui.Insets {}, bg: .Some(color(BACKGROUND)) })
     v.col("root", ui.Box { w: .Fixed { pt: s.win.w }, h: .Fixed { pt: s.win.h }, style: root }) { mut v =>
         v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, Msg.Undo)
+        v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods { cmd: true }, Msg.Save)
+        // A text field with a selection takes this one first, and copies the selection.
+        v.key(ui.KeyIn.Char { ch: 'c' }, ui.Mods { cmd: true }, Msg.Copy)
         if s.typing.is_some() {
             v.key(.Enter, ui.Mods {}, Msg.Confirm)
             v.key(.Escape, ui.Mods {}, Msg.Cancel)
@@ -165,6 +186,64 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         let line = v.style(ui.Style { bg: .Some(color(RAISED)) })
         v.rect("edge", ui.Box { w: .Fill, h: .Fixed { pt: EDGE_H }, style: line })
         mat(s, mut v)
+        foot(s, mut v)
+    }
+}
+
+/// The size of the PNG, with what is being drawn in it.
+priv fn size_label(s: State) -> str {
+    let area = live_canvas(s)
+    "${area.w} × ${area.h}"
+}
+
+/// How large the capture is shown, next to the size it had on the screen.
+priv fn zoom_label(s: State) -> str { "${(s.scale * s.density * 100.0).round().to_i64()}%" }
+
+/// The bottom bar: what the PNG is, and the shortcuts.
+priv fn foot(s: State, mut v: ui.View<Msg>) {
+    let text = strings(s.lang)
+    let face = s.faces.regular
+    v.col("foot", ui.Box { w: .Fill, h: .Fixed { pt: FOOT_H } }) { mut v =>
+        let line = v.style(ui.Style { bg: .Some(color(RAISED)) })
+        v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: EDGE_H }, style: line })
+        let surface = v.style(ui.Style { bg: .Some(color(SURFACE)) })
+        let pad = ui.Insets { left: FOOT_PAD, right: FOOT_PAD }
+        v.row("items", ui.Box { w: .Fill, h: .Fixed { pt: FOOT_H - EDGE_H }, gap: FOOT_GAP, align: .Center, pad: pad, style: surface }) { mut v =>
+            note(mut v, "size", size_label(s), TEXT, face)
+            note(mut v, "zoom", zoom_label(s), IDLE, face)
+            if s.saved {
+                note(mut v, "state", text.saved.clone(), GOOD, face)
+            } else {
+                note(mut v, "state", text.not_saved.clone(), WARN, face)
+            }
+            v.rect("gap", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
+            v.row("keys", ui.Box { w: .Hug, gap: SHORTCUT_GAP, align: .Center }) { mut v =>
+                shortcut(mut v, "undo", text.foot_undo.clone(), "⌘Z", face)
+                shortcut(mut v, "save", text.foot_save.clone(), "⌘S", face)
+                shortcut(mut v, "copy", text.foot_copy.clone(), "⌘C", face)
+            }
+        }
+    }
+}
+
+priv fn note(mut v: ui.View<Msg>, key: str, content: str, ink: bitemark.core.Rgb, face: u8) {
+    let st = v.style(ui.Style { pad: ui.Insets {}, color: .Some(color(ink)), font: font_of(face, FOOT_PT) })
+    v.text(key, content, st)
+}
+
+priv fn shortcut(mut v: ui.View<Msg>, key: str, label: str, keys: str, face: u8) {
+    v.row(key, ui.Box { w: .Hug, gap: KEY_GAP, align: .Center }) { mut v =>
+        note(mut v, "label", label.clone(), IDLE, face)
+        key_box(mut v, "key", keys.clone(), face)
+    }
+}
+
+/// The name of a key, in a box.
+priv fn key_box<M>(mut v: ui.View<M>, key: str, content: str, face: u8) {
+    let panel = v.style(ui.Style { bg: .Some(color(RAISED)), border: .Some(color(LINE)), border_w: 1.0, radius: 2.0 })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: KEY_H }, align: .Center, pad: ui.Insets { left: KEY_PAD, right: KEY_PAD }, style: panel }) { mut v =>
+        let st = v.style(ui.Style { pad: ui.Insets {}, color: .Some(color(TEXT)), font: font_of(face, FOOT_PT) })
+        v.text("text", content.clone(), st)
     }
 }
 
@@ -291,7 +370,7 @@ priv fn toast(s: State, mut v: ui.View<Msg>, size: ui.Size) {
     let text = strings(s.lang)
     let (tag, content) = match s.told {
         .None | .Copied => return,
-        .Saved => (text.saved_tag.clone(), text.saved.clone()),
+        .Saved => (text.saved_tag.clone(), s.file.clone()),
         .CopyFailed => (text.failed_tag.clone(), text.copy_failed.clone()),
         .SaveFailed => (text.failed_tag.clone(), text.save_failed.clone()),
         .MissingGlyph => (text.failed_tag.clone(), text.missing_glyph.clone()),
@@ -324,7 +403,7 @@ priv fn font_of(face: u8, size: f32) -> ui.Font {
     ui.Font { face: face, size_pt: size, explicit_face: face != 0u8 && face != ui.FACE_BOLD }
 }
 
-priv fn button_style(mut v: ui.View<Msg>, face: u8, ink: bitemark.core.Rgb, fill: bitemark.core.Rgb, hover: bitemark.core.Rgb, pressed: bitemark.core.Rgb) -> ui.StyleId {
+priv fn button_style<M>(mut v: ui.View<M>, face: u8, ink: bitemark.core.Rgb, fill: bitemark.core.Rgb, hover: bitemark.core.Rgb, pressed: bitemark.core.Rgb) -> ui.StyleId {
     v.style(ui.Style {
         pad: ui.Insets { left: 12.0, right: 12.0 },
         radius: 2.0,
@@ -696,6 +775,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.typing = .None
             } else if s.doc.undo() {
                 s.status = .None
+                s.saved = false
             }
         }
         Msg.Copy => {
@@ -781,6 +861,7 @@ priv fn confirm(mut s: State) {
     if typing.text.trim().is_empty() { return }
     let done = written(s, typing)
     s.status = .None
+    s.saved = false
     s.doc.add(move done)
 }
 
@@ -817,6 +898,9 @@ priv fn drag(mut s: State, kind: ui.DragKind, line: bitemark.core.Line) {
     if next.is_some() || s.draft.is_some() { s.status = .None }
     s.draft = move next
     if kind == .End {
-        if std.mem.replace(mut s.draft, .None) is .Some(done) { s.doc.add(move done) }
+        if std.mem.replace(mut s.draft, .None) is .Some(done) {
+            s.saved = false
+            s.doc.add(move done)
+        }
     }
 }

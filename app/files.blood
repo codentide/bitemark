@@ -1,0 +1,20 @@
+namespace bitemark.app
+
+/// How many files one second can name.
+const COPIES: u64 = 99
+
+/// The name of the file of a save made at `at`.
+pub fn file_name(at: std.time.DateTime) -> str { std.time.format_civil(at, "Bitemark %Y-%m-%d %H.%M.%S.png") }
+
+/// A path in `folder` that no file has yet: `name`, or `name` with a number from 2 on.
+/// An empty `folder` is the current one.
+pub fn free_path(folder: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(folder, name)
+    if !std.sys.Fs.exists(path)? { return path }
+    let stem = name.replace(".png", "")
+    for n in 2..=COPIES {
+        let next = std.path.join(folder, "$stem $n.png")
+        if !std.sys.Fs.exists(next)? { return next }
+    }
+    fail std.sys.IoError { kind: .Exists, path: path }
+}

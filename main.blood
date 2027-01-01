@@ -36,5 +36,5 @@ priv fn run_app() needs { std.sys.Host, ui.WindowHost, ui.desktop.Host, bitemark
     let fonts = bitemark.platform.fonts() catch {
         bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => bitemark.platform.Fonts {},
     }
-    bitemark.app.run(source, bitemark.app.lang_of(bitemark.platform.locale()), fonts)
+    bitemark.app.run(source, bitemark.app.lang_of(bitemark.platform.locale()), fonts, bitemark.platform.captures_folder())
 }

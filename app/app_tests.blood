@@ -20,16 +20,16 @@ priv fn pending(request: Request) -> State {
     state
 }
 
-/// A window of 680 by 428 over a capture of `w` by `h` pixels. With the default capture of
+/// A window of 680 by 460 over a capture of `w` by `h` pixels. With the default capture of
 /// 160 by 136 at scale 1 its top left corner is at 260, 172 of the window.
 priv fn opened(w: f32 = 160.0, h: f32 = 136.0, scale: f32 = 1.0) -> State {
     let state = State { w: w * scale, h: h * scale, scale: scale }
-    resize_window(mut state, ui.Size { w: 680.0, h: 428.0 })
+    resize_window(mut state, ui.Size { w: 680.0, h: 460.0 })
     state
 }
 
 priv fn scene() -> ui.Scene<Msg> {
-    let w = ui.Scene.open<Msg>(1024u64, 680.0, 428.0)
+    let w = ui.Scene.open<Msg>(1024u64, 680.0, 460.0)
     w.prefer(.Instant)
     w
 }
@@ -190,12 +190,12 @@ test "a larger window gives more room and a smaller one does not take it away" {
     assert mat_origin(state) == ui.canvas.Pt.new(260.0, 120.0)
     assert state.doc.room == bitemark.core.Rect { x: -260, y: -120, w: 680, h: 376 }
     assert state.doc.pad == 12
-    resize_window(mut state, ui.Size { w: 880.0, h: 528.0 })
+    resize_window(mut state, ui.Size { w: 880.0, h: 560.0 })
     let larger = bitemark.core.Rect { x: -360, y: -170, w: 880, h: 476 }
     assert state.doc.room == larger
-    resize_window(mut state, ui.Size { w: 680.0, h: 428.0 })
+    resize_window(mut state, ui.Size { w: 680.0, h: 460.0 })
     assert state.doc.room == larger
-    assert state.win == ui.Size { w: 680.0, h: 428.0 }
+    assert state.win == ui.Size { w: 680.0, h: 460.0 }
 }
 
 test "a screen that is not 2x starts the room over" {
@@ -206,17 +206,17 @@ test "a screen that is not 2x starts the room over" {
     assert state.doc.room == bitemark.core.Rect { x: -32, y: -32, w: 1164, h: 683 }
 }
 
-test "the window opens with air around the capture and is never smaller than 840 by 500" {
+test "the window opens with air around the capture and is never smaller than 840 by 532" {
     let state = State {}
     fit(mut state, 160, 136, 2.0)
-    assert window_size(state) == ui.Size { w: 840.0, h: 500.0 }
+    assert window_size(state) == ui.Size { w: 840.0, h: 532.0 }
     fit(mut state, 1920, 1080, 2.0)
-    assert window_size(state) == ui.Size { w: 1024.0, h: 656.0 }
-    assert smallest_size(state) == ui.Size { w: 960.0, h: 592.0 }
+    assert window_size(state) == ui.Size { w: 1024.0, h: 688.0 }
+    assert smallest_size(state) == ui.Size { w: 960.0, h: 624.0 }
     assert mat_origin(state) == ui.canvas.Pt.new(32.0, 32.0)
     fit(mut state, 1170, 2532, 2.0)
-    assert window_size(state) == ui.Size { w: 840.0, h: 796.0 }
-    assert smallest_size(state) == ui.Size { w: 840.0, h: 732.0 }
+    assert window_size(state) == ui.Size { w: 840.0, h: 828.0 }
+    assert smallest_size(state) == ui.Size { w: 840.0, h: 764.0 }
 }
 
 test "only Spanish tags give Spanish" {
@@ -229,7 +229,7 @@ test "only Spanish tags give Spanish" {
 }
 
 test "copy puts a PNG of the source size on the clipboard" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         let state = pending(.Copy)
         perform(mut state, source(), [])
         assert state.status == .Copied
@@ -242,7 +242,7 @@ test "copy puts a PNG of the source size on the clipboard" {
 }
 
 test "a clipboard error is shown as a status" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "pasteboard busy" }))
         let state = pending(.Copy)
         perform(mut state, source(), [])
@@ -252,13 +252,14 @@ test "a clipboard error is shown as a status" {
 }
 
 test "save writes a PNG of the source size" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         let state = pending(.Save)
         perform(mut state, source(), [])
         assert state.status == .Saved
         assert state.request == .None
-        assert std.sys.Fs.exists("annotated.png")?
-        let back = image.decode(std.sys.Fs.read("annotated.png")?, image.Caps.default())?
+        assert state.saved
+        assert state.file == "Bitemark 1970-01-01 00.00.00.png"
+        let back = image.decode(std.sys.Fs.read(state.file)?, image.Caps.default())?
         assert back.w == 40 && back.h == 30
     }
 }
@@ -571,8 +572,8 @@ test "previews follow an undo and a new text" {
 
 test "a text left of the capture keeps its place after the window shrinks" {
     let state = opened()
-    resize_window(mut state, ui.Size { w: 880.0, h: 520.0 })
-    resize_window(mut state, ui.Size { w: 680.0, h: 428.0 })
+    resize_window(mut state, ui.Size { w: 880.0, h: 552.0 })
+    resize_window(mut state, ui.Size { w: 680.0, h: 460.0 })
     // Starts 300 points left of the capture, past the left edge of the mat.
     let at = bitemark.core.Point { x: -300, y: 20 }
     state.doc.add(bitemark.core.Annotation.Text { at: at, text: "abc", px: 28, w: 60, h: 34 })
@@ -619,7 +620,7 @@ test "a text left past the edge by a smaller window can still be shortened" {
         write(mut w, mut state, "AAA")
         assert typing_of(state) == "AAA"
         // The edge of the mat moves to 330, left of where even two letters end.
-        resize_window(mut state, ui.Size { w: 500.0, h: 428.0 })
+        resize_window(mut state, ui.Size { w: 500.0, h: 460.0 })
         ready(mut w, state)
         press(mut w, mut state, .Backspace)
         assert typing_of(state) == "AA"
@@ -745,7 +746,7 @@ test "a save shows a toast at the bottom, which leaves by itself" {
 
 test "the toast slides in and out, and keeps its words while it leaves" {
     let state = opened()
-    let w = ui.Scene.open<Msg>(1024u64, 680.0, 428.0)
+    let w = ui.Scene.open<Msg>(1024u64, 680.0, 460.0)
     w.prefer(.Full)
     assert toast_rect(mut w, state).is_none()
     notify(mut state, .Saved)
@@ -1158,7 +1159,7 @@ test "in a mat too short for a label, its top stays inside" {
     provide { std.sys.Host } {
         // The mat is 16 points high, and so neither the room nor the mat can hold the label.
         let state = State { w: 160.0, h: 20.0 }
-        resize_window(mut state, ui.Size { w: 680.0, h: 68.0 })
+        resize_window(mut state, ui.Size { w: 680.0, h: 100.0 })
         with_font(mut state)?
         state.tool = .Text
         let w = scene()
@@ -1331,4 +1332,179 @@ test "the field writes in ink with the bold face" {
     assert style.font.face == ui.FACE_USER && style.font.explicit_face
     assert style.font.size_pt == 28.0
     assert field_style(Faces {}).font.face == ui.FACE_BOLD
+}
+
+priv fn at(year: i32, month: std.time.Month, day: std.time.Day, hour: std.time.Hour, minute: std.time.Minute, second: std.time.Second) -> std.time.DateTime {
+    let date = std.time.Date { year: year, month: month, day: day }
+    std.time.DateTime { date: date, time: std.time.TimeOfDay { hour: hour, minute: minute, second: second, nano: 0 } }
+}
+
+test "a file name has the date and the time with two digits" {
+    assert file_name(at(2026, 12, 31, 21, 42, 5)) == "Bitemark 2026-12-31 21.42.05.png"
+    assert file_name(at(2027, 1, 2, 3, 4, 0)) == "Bitemark 2027-01-02 03.04.00.png"
+}
+
+test "a free path counts from 2 up to 99 and then fails" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/shots")?
+        let name = "Bitemark 2026-12-31 21.42.05.png"
+        assert free_path("/shots", name)? == "/shots/Bitemark 2026-12-31 21.42.05.png"
+        assert free_path("", name)? == name
+        std.sys.write_text("/shots/Bitemark 2026-12-31 21.42.05.png", "x")?
+        assert free_path("/shots", name)? == "/shots/Bitemark 2026-12-31 21.42.05 2.png"
+        std.sys.write_text("/shots/Bitemark 2026-12-31 21.42.05 2.png", "x")?
+        assert free_path("/shots", name)? == "/shots/Bitemark 2026-12-31 21.42.05 3.png"
+        for n in 3..=98u64 {
+            std.sys.write_text("/shots/Bitemark 2026-12-31 21.42.05 $n.png", "x")?
+        }
+        assert free_path("/shots", name)? == "/shots/Bitemark 2026-12-31 21.42.05 99.png"
+        std.sys.write_text("/shots/Bitemark 2026-12-31 21.42.05 99.png", "x")?
+        assert (try free_path("/shots", name)).is_err()
+    }
+}
+
+test "a second save in the same second is a second file in the folder" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+        std.sys.Fs.make_dir_all("/shots")?
+        let state = pending(.Save)
+        state.folder = "/shots"
+        perform(mut state, source(), [])
+        assert state.file == "Bitemark 1970-01-01 00.00.00.png"
+        state.request = .Save
+        perform(mut state, source(), [])
+        assert state.file == "Bitemark 1970-01-01 00.00.00 2.png"
+        assert std.sys.Fs.exists("/shots/Bitemark 1970-01-01 00.00.00.png")?
+        assert std.sys.Fs.exists("/shots/Bitemark 1970-01-01 00.00.00 2.png")?
+    }
+}
+
+test "a save into a missing folder fails and stays unsaved" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+        let state = pending(.Save)
+        state.folder = "/missing"
+        perform(mut state, source(), [])
+        assert state.status == .SaveFailed
+        assert !state.saved
+        assert state.file == ""
+    }
+}
+
+test "a new mark and an undo leave the document unsaved" {
+    let state = opened()
+    let w = scene()
+    ready(mut w, state)
+    state.saved = true
+    swipe(mut w, mut state, 270.0, 182.0, 320.0, 212.0)
+    assert !state.saved
+    state.saved = true
+    send_msg(mut state, Msg.Pick(.Frame))
+    send_msg(mut state, Msg.Copy)
+    resize_window(mut state, ui.Size { w: 880.0, h: 560.0 })
+    swipe(mut w, mut state, 300.0, 208.0, 300.0, 208.0)
+    assert state.saved
+    send_msg(mut state, Msg.Undo)
+    assert !state.saved
+    // There is nothing left to undo.
+    state.saved = true
+    send_msg(mut state, Msg.Undo)
+    assert state.saved
+}
+
+test "a confirmed text leaves the document unsaved and a cancelled one does not" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        state.saved = true
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 208.0)
+        write(mut w, mut state, "abc")
+        press(mut w, mut state, .Escape)
+        assert state.saved
+        write_at(mut w, mut state, 300.0, 208.0)
+        write(mut w, mut state, "abc")
+        // The Undo button drops the text, which was never a mark.
+        click(mut w, mut state, "undo")
+        ready(mut w, state)
+        assert state.typing.is_none() && state.saved
+        write_at(mut w, mut state, 300.0, 208.0)
+        write(mut w, mut state, "abc")
+        press(mut w, mut state, .Enter)
+        assert !state.saved
+    }
+}
+
+priv fn command(mut w: ui.Scene<Msg>, mut s: State, ch: ui.KeyIn) {
+    send(mut w, mut s, .Key { key: ch, mods: ui.Mods { cmd: true } })
+    ready(mut w, s)
+}
+
+test "Cmd+S saves and Cmd+C copies" {
+    let state = opened()
+    let w = scene()
+    ready(mut w, state)
+    command(mut w, mut state, ui.KeyIn.Char { ch: 's' })
+    assert state.request == .Save
+    command(mut w, mut state, ui.KeyIn.Char { ch: 'c' })
+    assert state.request == .Copy
+}
+
+test "while writing, Cmd+C is of the field only when it has a selection" {
+    provide { std.sys.Host } {
+        let state = opened()
+        with_font(mut state)?
+        state.tool = .Text
+        let w = scene()
+        ready(mut w, state)
+        write_at(mut w, mut state, 300.0, 208.0)
+        write(mut w, mut state, "abc")
+        command(mut w, mut state, ui.KeyIn.Char { ch: 'a' })
+        command(mut w, mut state, ui.KeyIn.Char { ch: 'c' })
+        assert state.request == .None
+        assert typing_of(state) == "abc"
+        press(mut w, mut state, .Escape)
+        write_at(mut w, mut state, 300.0, 208.0)
+        write(mut w, mut state, "abc")
+        command(mut w, mut state, ui.KeyIn.Char { ch: 'c' })
+        assert state.request == .Copy
+        assert state.typing.is_none()
+        assert state.doc.annotations.len() == 1
+    }
+}
+
+test "the bottom bar says the size of the PNG and the zoom" {
+    let state = opened(160.0, 136.0, 0.5)
+    assert size_label(state) == "160 × 136"
+    assert zoom_label(state) == "100%"
+    state.density = 1.0
+    assert zoom_label(state) == "50%"
+    state.doc.add(arrow_of(line(-60, 36, 40, 36), 7))
+    let area = live_canvas(state)
+    assert size_label(state) == "${area.w} × ${area.h}" && area.w > 160
+}
+
+test "the bottom bar closes the window under the mat" {
+    let state = opened()
+    let w = scene()
+    ready(mut w, state)
+    let .Some(r) = w.rect_of(ui.key("root").child("foot")) else {
+        assert false
+        return
+    }
+    assert r == ui.Rect { x: 0.0, y: 428.0, w: 680.0, h: 32.0 }
+}
+
+test "the texts of the bottom bar fit in the smallest window" {
+    for lang in [Lang.En, Lang.Es] {
+        let text = strings(lang)
+        let left = mono_w("99999 × 99999", FOOT_PT) + mono_w("10000%", FOOT_PT)
+            + std.num.max(mono_w(text.saved, FOOT_PT), mono_w(text.not_saved, FOOT_PT))
+        let right = 2.0 * SHORTCUT_GAP
+        for (label, keys) in [(text.foot_undo.clone(), "⌘Z"), (text.foot_save.clone(), "⌘S"), (text.foot_copy.clone(), "⌘C")] {
+            right += mono_w(label, FOOT_PT) + KEY_GAP + mono_w(keys, FOOT_PT) + 2.0 * KEY_PAD
+        }
+        // Four gaps: between the three notes, and at both sides of the free space.
+        assert 2.0 * FOOT_PAD + left + 4.0 * FOOT_GAP + right <= MIN_W
+    }
 }

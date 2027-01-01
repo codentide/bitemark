@@ -6,8 +6,7 @@ const MAX_H: f32 = 680.0
 const AIR: f32 = 32.0
 // A small capture gets more room around it for what goes outside.
 const MIN_W: f32 = 840.0
-const MIN_H: f32 = 500.0
-const OUT: str = "annotated.png"
+const MIN_H: f32 = 532.0
 
 priv fn copy(s: State, source: image.Image, font: [u8]) -> Status needs { ui.desktop.Host } {
     try {
@@ -22,9 +21,20 @@ priv fn copy(s: State, source: image.Image, font: [u8]) -> Status needs { ui.des
     }
 }
 
-priv fn save(s: State, source: image.Image, font: [u8]) -> Status needs { std.sys.Fs } {
+/// The local time, or UTC when the system cannot tell the local one.
+priv fn now() -> std.time.DateTime needs { std.sys.Clock } {
+    let at = std.sys.Clock.wall()
+    std.time.local(at) catch { std.sys.IoError { .. } => std.time.utc(at) }
+}
+
+/// Writes a new file with the PNG.
+priv fn save(mut s: State, source: image.Image, font: [u8]) -> Status needs { std.sys.Fs, std.sys.Clock } {
     try {
-        std.sys.Fs.write(OUT, bitemark.core.export_png(source, s.doc, font)?)?
+        let png = bitemark.core.export_png(source, s.doc, font)?
+        let path = free_path(s.folder, file_name(now()))?
+        std.sys.Fs.write_atomic(path, png.view_of())?
+        s.file = std.path.file_name(path) catch { NotFound => path.clone() }
+        s.saved = true
         Status.Saved
     } catch {
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Status.SaveFailed,
@@ -35,11 +45,14 @@ priv fn save(s: State, source: image.Image, font: [u8]) -> Status needs { std.sy
 }
 
 /// Does the pending request, if any, and records how it went.
-pub fn perform(mut s: State, source: image.Image, font: [u8]) needs { std.sys.Fs, ui.desktop.Host } {
+pub fn perform(mut s: State, source: image.Image, font: [u8]) needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
     match s.request {
         .None => {}
         .Copy => notify(mut s, copy(s, source, font)),
-        .Save => notify(mut s, save(s, source, font)),
+        .Save => {
+            let status = save(mut s, source, font)
+            notify(mut s, status)
+        }
     }
     s.request = .None
 }
@@ -60,6 +73,7 @@ priv fn fit(mut s: State, w: u32, h: u32, density: f32) {
     // The room is in image pixels of the old scale, so it starts over.
     if scale != s.scale { s.doc.room = bitemark.core.Rect {} }
     s.scale = scale
+    s.density = density
     s.w = w.to_f32() * scale
     s.h = h.to_f32() * scale
     resize_window(mut s, window_size(s))
@@ -72,7 +86,7 @@ priv fn window_size(s: State) -> ui.Size { size_with(s, AIR) }
 priv fn smallest_size(s: State) -> ui.Size { size_with(s, 0.0) }
 
 priv fn size_with(s: State, air: f32) -> ui.Size {
-    ui.Size { w: std.num.max(s.w + 2.0 * air, MIN_W), h: std.num.max(s.h + 2.0 * air + BAR_H, MIN_H) }
+    ui.Size { w: std.num.max(s.w + 2.0 * air, MIN_W), h: std.num.max(s.h + 2.0 * air + BAR_H + FOOT_H, MIN_H) }
 }
 
 /// Whether `font` can measure a text.
@@ -135,9 +149,9 @@ priv fn refresh(mut s: State, mut win: ui.Window, move stale: Stale, font: [u8])
 }
 
 /// Shows the editor over `source` until the user closes it.
-pub fn run(source: image.Image, lang: Lang, fonts: bitemark.platform.Fonts) needs { std.sys.Fs, ui.desktop.Host, ui.WindowHost } {
+pub fn run(source: image.Image, lang: Lang, fonts: bitemark.platform.Fonts, folder: str) needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
     // The density of the screen is only known once the window is open: start as if it were 2x.
-    let state = State { lang: lang }
+    let state = State { lang: lang, folder: folder.clone() }
     fit(mut state, source.w, source.h, 2.0)
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
