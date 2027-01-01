@@ -2,7 +2,9 @@ namespace bitemark.app
 
 const MAX_W: f32 = 1100.0
 const MAX_H: f32 = 680.0
-// A small capture gets room around it for what goes outside.
+/// The air that the window opens with on each side of the capture, in points: two cells of dots.
+const AIR: f32 = 32.0
+// A small capture gets more room around it for what goes outside.
 const MIN_W: f32 = 840.0
 const MIN_H: f32 = 500.0
 const OUT: str = "annotated.png"
@@ -63,10 +65,14 @@ priv fn fit(mut s: State, w: u32, h: u32, density: f32) {
     resize_window(mut s, window_size(s))
 }
 
-/// The size the window opens with, which is also its minimum.
-priv fn window_size(s: State) -> ui.Size {
-    let tall = s.h + BAR_H
-    ui.Size { w: if s.w > MIN_W { s.w } else { MIN_W }, h: if tall > MIN_H { tall } else { MIN_H } }
+/// The size the window opens with.
+priv fn window_size(s: State) -> ui.Size { size_with(s, AIR) }
+
+/// The smallest size of the window. It has no air, so the window can also fit in a small screen.
+priv fn smallest_size(s: State) -> ui.Size { size_with(s, 0.0) }
+
+priv fn size_with(s: State, air: f32) -> ui.Size {
+    ui.Size { w: std.num.max(s.w + 2.0 * air, MIN_W), h: std.num.max(s.h + 2.0 * air + BAR_H, MIN_H) }
 }
 
 /// Whether `font` can measure a text.
@@ -141,7 +147,7 @@ pub fn run(source: image.Image, lang: Lang, fonts: bitemark.platform.Fonts) need
             mut state,
             { s, shell =>
                 let size = window_size(s)
-                let spec = ui.app.WindowSpec { kind: .Standard { initial_size: size, min: .Some(size), toolbar: .Unified {} }, capacity: 1024 }
+                let spec = ui.app.WindowSpec { kind: .Standard { initial_size: size, min: .Some(smallest_size(s)), toolbar: .Unified {} }, capacity: 1024 }
                 shell.window_with(ui.app.MAIN, "Bitemark", spec)
                 if s.status != .None { shell.every("tick", std.time.millis(TICK_MS), Msg.Tick) }
             },

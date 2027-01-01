@@ -56,6 +56,8 @@ pub struct State {
     pub status: Status = .None,
     /// Ticks since `status` was set, which move its animation and end it.
     pub age: u64 = 0,
+    /// The last status with a toast, which still shows it while it leaves.
+    pub told: Status = .None,
     /// Without bytes there is no text tool.
     pub font: bitemark.platform.Font = bitemark.platform.Font {},
     pub faces: Faces = Faces {},
@@ -75,12 +77,14 @@ const TILE: u64 = 512
 /// Below it the direction is mostly hand jitter, and the arrow head would spin.
 const MIN_DRAG: f32 = 8.0
 
-/// How often a status moves. All motion goes in steps of one tick, without fades.
+/// How often a status gets older. The jaws move one step each time.
 const TICK_MS: i64 = 60
 /// The ticks that the jaws take to close over the Copy button, and then to open.
 const BITE: u64 = 3
-/// The ticks that the toast takes to come in, and to leave.
-const SLIDE: u64 = 3
+
+/// Length of the marks around the canvas, and how far out of it they are, in points.
+const MARK_ARM: f32 = 12.0
+const MARK_OUT: f32 = 5.0
 
 const BUTTON_H: f32 = 28.0
 /// Wide enough for the longest text of the Copy button, so nothing moves when it changes.
@@ -262,7 +266,11 @@ priv fn block(mut c: ui.canvas.Ctx, r: ui.Rect, ink: ui.Color) {
 pub fn notify(mut s: State, status: Status) {
     s.status = status
     s.age = 0
+    if has_toast(status) { s.told = status }
 }
+
+/// A copy has no toast, because its button tells it.
+priv fn has_toast(status: Status) -> bool { status != .None && status != .Copied }
 
 /// How many ticks a status lasts.
 priv fn lifetime(status: Status) -> u64 {
@@ -274,18 +282,14 @@ priv fn lifetime(status: Status) -> u64 {
     }
 }
 
-/// How much of the way in the toast is, from 0 to 1, in steps.
-priv fn toast_shown(s: State) -> f32 {
-    let left = lifetime(s.status) - std.num.min(s.age, lifetime(s.status))
-    let steps = std.num.min(std.num.min(s.age + 1, left), SLIDE)
-    steps.to_f32() / SLIDE.to_f32()
-}
-
-/// The notice at the bottom of the mat: a panel with a red label and a few words. A copy has
-/// none, because its button tells it.
+/// The notice at the bottom of the mat: a panel with a red label and a few words. It slides in
+/// from below, and out again when its status ends.
 priv fn toast(s: State, mut v: ui.View<Msg>, size: ui.Size) {
+    // Asked for in every draw: a spring that appears with its toast would start at its end.
+    let shown = v.spring("toast", if has_toast(s.status) { 1.0 } else { 0.0 }, motion.REFLOW)
+    if shown <= 0.0 { return }
     let text = strings(s.lang)
-    let (tag, content) = match s.status {
+    let (tag, content) = match s.told {
         .None | .Copied => return,
         .Saved => (text.saved_tag.clone(), text.saved.clone()),
         .CopyFailed => (text.failed_tag.clone(), text.copy_failed.clone()),
@@ -294,7 +298,7 @@ priv fn toast(s: State, mut v: ui.View<Msg>, size: ui.Size) {
     }
     let bold = font_of(s.faces.bold, 12.0)
     let tag_w = v.measure_text(tag, bold).ceil() + 18.0
-    let top = std.num.max(size.h - (TOAST_H + TOAST_GAP) * toast_shown(s), 0.0)
+    let top = std.num.max(size.h - (TOAST_H + TOAST_GAP) * shown, 0.0)
     let none = ui.Insets {}
     v.col("toast", ui.Box { w: .Fixed { pt: size.w }, align: .Center, pad: ui.Insets { top: top } }) { mut v =>
         let panel = v.style(ui.Style { bg: .Some(color(SURFACE)), border: .Some(color(LINE)), border_w: 1.0, radius: 2.0 })
@@ -368,7 +372,7 @@ priv fn mat(s: State, mut v: ui.View<Msg>) {
         v.col("shot", ui.Box { pad: ui.Insets { left: origin.x, top: origin.y } }) { mut v =>
             v.image("image", ui.Size { w: s.w, h: s.h }, s.image)
         }
-        border(s, mut v)
+        marks(s, mut v)
         for i in 0..s.doc.annotations.len() {
             match s.doc.annotations[i] {
                 .Text { at, text: content, px, w, h } => {
@@ -502,22 +506,41 @@ priv fn dot_pixels(density: f32) -> (Vec<u8>, u64) {
     (out, side)
 }
 
-/// The four sides (top, bottom, left, right) of a line of 1 point around the capture, or around
-/// the live canvas when it is larger, in points of the mat. Each one is cut to the mat, and is
+/// The marks around the capture, or around the live canvas when it is larger, in points of the mat:
+/// two arms for each corner (top left, top right, bottom left, bottom right), first the flat one,
+/// and then the middle of each side (top, bottom, left, right). Each one is cut to the mat, and is
 /// empty when all of it falls outside.
-priv fn border_rects(s: State) -> [ui.Rect; 4] {
+priv fn mark_rects(s: State) -> [ui.Rect; 12] {
     let size = mat_size(s)
     let origin = mat_origin(s)
     let area = live_canvas(s)
-    let left = origin.x + area.x.to_f32() * s.scale
-    let top = origin.y + area.y.to_f32() * s.scale
-    let right = origin.x + (area.x + area.w).to_f32() * s.scale
-    let bottom = origin.y + (area.y + area.h).to_f32() * s.scale
+    // The outer edge of the marks.
+    let left = origin.x + area.x.to_f32() * s.scale - MARK_OUT
+    let top = origin.y + area.y.to_f32() * s.scale - MARK_OUT
+    let right = origin.x + (area.x + area.w).to_f32() * s.scale + MARK_OUT
+    let bottom = origin.y + (area.y + area.h).to_f32() * s.scale + MARK_OUT
+    // In a tiny capture the arms of two corners must not touch.
+    let wide = std.num.min(MARK_ARM, (right - left) / 3.0)
+    let high = std.num.min(MARK_ARM, (bottom - top) / 3.0)
+    // A side without room for air between its marks has none in the middle.
+    let flat = if right - left >= 6.0 * MARK_ARM { MARK_ARM } else { 0.0 }
+    let tall = if bottom - top >= 6.0 * MARK_ARM { MARK_ARM } else { 0.0 }
+    // On whole points, so they are as sharp as the corners.
+    let across = ((left + right - flat) / 2.0).round()
+    let down = ((top + bottom - tall) / 2.0).round()
     [
-        cut(left - 1.0, top - 1.0, right + 1.0, top, size),
-        cut(left - 1.0, bottom, right + 1.0, bottom + 1.0, size),
-        cut(left - 1.0, top, left, bottom, size),
-        cut(right, top, right + 1.0, bottom, size),
+        cut(left, top, left + wide, top + 1.0, size),
+        cut(left, top + 1.0, left + 1.0, top + high, size),
+        cut(right - wide, top, right, top + 1.0, size),
+        cut(right - 1.0, top + 1.0, right, top + high, size),
+        cut(left, bottom - 1.0, left + wide, bottom, size),
+        cut(left, bottom - high, left + 1.0, bottom - 1.0, size),
+        cut(right - wide, bottom - 1.0, right, bottom, size),
+        cut(right - 1.0, bottom - high, right, bottom - 1.0, size),
+        cut(across, top, across + flat, top + 1.0, size),
+        cut(across, bottom - 1.0, across + flat, bottom, size),
+        cut(left, down, left + 1.0, down + tall, size),
+        cut(right - 1.0, down, right, down + tall, size),
     ]
 }
 
@@ -530,14 +553,15 @@ priv fn cut(left: f32, top: f32, right: f32, bottom: f32, size: ui.Size) -> ui.R
     ui.Rect { x: x, y: y, w: w, h: h }
 }
 
-priv fn border(s: State, mut v: ui.View<Msg>) {
-    let fill = v.style(ui.Style { bg: .Some(color(LINE)) })
-    let sides = border_rects(s)
-    for i in 0..4 {
-        let r = sides[i]
+/// Shows how far the export goes.
+priv fn marks(s: State, mut v: ui.View<Msg>) {
+    let fill = v.style(ui.Style { bg: .Some(color(OFF)) })
+    let arms = mark_rects(s)
+    for i in 0..12 {
+        let r = arms[i]
         if r.w > 0.0 {
-            v.col_at("border", i, ui.Box { pad: ui.Insets { left: r.x, top: r.y } }) { mut v =>
-                v.rect("side", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: fill })
+            v.col_at("marks", i, ui.Box { pad: ui.Insets { left: r.x, top: r.y } }) { mut v =>
+                v.rect("arm", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: fill })
             }
         }
     }

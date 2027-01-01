@@ -89,6 +89,8 @@ are added when the milestone is verified.
   26. Without it they stay at 15. It also rounds the corners of the window more. It is only read when the window opens.
 - A repeating timer is declared each turn: `shell.every("tick", std.time.millis(60), Msg.Tick)` inside the `shell` closure of
   `runner.next`, only while it is needed. It stops when a turn does not declare it.
+- `v.spring(name, target, token)` starts at its target the first time it is asked for. Ask for it in every draw, also while
+  what it moves is hidden, or it will not slide in. The tokens need `Dep { name: "motion", source: .Blood }` and `blood pkg lock`.
 - The text of a `button_box` with a fixed width goes to the left: center it with `text_align: .Some(.Center)` in its style.
 - `v.field` draws its label as a hint while it is empty. To name it only for screen readers, pass `""` and then call
   `v.describe_label(name)`.

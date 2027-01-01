@@ -143,8 +143,8 @@ test "a draft already widens the canvas on screen" {
     assert live_canvas(state).x < -60
     w.invalidate()
     ready(mut w, state)
-    // The border moves with it, and around it there is only the mat.
-    assert border_rects(state)[2].x < 200.0
+    // The marks move with it, and around them there is only the mat.
+    assert mark_rects(state)[0].x < 200.0
 }
 
 test "a capture larger than the mat keeps the canvas at its size" {
@@ -201,19 +201,22 @@ test "a larger window gives more room and a smaller one does not take it away" {
 test "a screen that is not 2x starts the room over" {
     let state = State {}
     fit(mut state, 1100, 619, 2.0)
-    assert state.doc.room != bitemark.core.Rect { w: 1100, h: 619 }
+    assert state.doc.room != bitemark.core.Rect { x: -32, y: -32, w: 1164, h: 683 }
     fit(mut state, 1100, 619, 1.0)
-    assert state.doc.room == bitemark.core.Rect { w: 1100, h: 619 }
+    assert state.doc.room == bitemark.core.Rect { x: -32, y: -32, w: 1164, h: 683 }
 }
 
-test "the window holds the capture and is never smaller than 840 by 500" {
+test "the window opens with air around the capture and is never smaller than 840 by 500" {
     let state = State {}
     fit(mut state, 160, 136, 2.0)
     assert window_size(state) == ui.Size { w: 840.0, h: 500.0 }
     fit(mut state, 1920, 1080, 2.0)
-    assert window_size(state) == ui.Size { w: 960.0, h: 592.0 }
+    assert window_size(state) == ui.Size { w: 1024.0, h: 656.0 }
+    assert smallest_size(state) == ui.Size { w: 960.0, h: 592.0 }
+    assert mat_origin(state) == ui.canvas.Pt.new(32.0, 32.0)
     fit(mut state, 1170, 2532, 2.0)
-    assert window_size(state) == ui.Size { w: 840.0, h: 732.0 }
+    assert window_size(state) == ui.Size { w: 840.0, h: 796.0 }
+    assert smallest_size(state) == ui.Size { w: 840.0, h: 732.0 }
 }
 
 test "only Spanish tags give Spanish" {
@@ -726,18 +729,48 @@ test "a save shows a toast at the bottom, which leaves by itself" {
     let w = scene()
     assert toast_rect(mut w, state).is_none()
     notify(mut state, .Saved)
-    // The mat ends at 428. The toast comes in and leaves by thirds of its 56 points.
-    for i in 0..50u64 {
+    // The mat ends at 428, and the toast is 40 high. Without motion it is in its place at once.
+    for _ in 0..50u64 {
         let .Some(r) = toast_rect(mut w, state) else {
             assert false
             return
         }
-        let thirds: u64 = if i == 0 || i == 49 { 1 } else if i == 1 || i == 48 { 2 } else { 3 }
-        assert close_to(r.y, 428.0 - 56.0 * thirds.to_f32() / 3.0)
+        assert close_to(r.y, 428.0 - 56.0)
         assert close_to(r.x + r.w / 2.0, 340.0)
         send_msg(mut state, Msg.Tick)
     }
     assert state.status == .None
+    assert toast_rect(mut w, state).is_none()
+}
+
+test "the toast slides in and out, and keeps its words while it leaves" {
+    let state = opened()
+    let w = ui.Scene.open<Msg>(1024u64, 680.0, 428.0)
+    w.prefer(.Full)
+    assert toast_rect(mut w, state).is_none()
+    notify(mut state, .Saved)
+    let now: u64 = 0
+    let last: f32 = 428.0
+    for _ in 0..60 {
+        now += 16_666_667
+        w.input_with(mut state, .Tick { now_ns: now }, draw, on_step)
+        if toast_rect(mut w, state) is .Some(r) {
+            // Always up, and never past its place.
+            assert r.y <= last + 0.01 && r.y >= 371.9
+            last = r.y
+        }
+    }
+    assert close_to(last, 372.0)
+    state.status = .None
+    let between: u64 = 0
+    for _ in 0..60 {
+        now += 16_666_667
+        w.input_with(mut state, .Tick { now_ns: now }, draw, on_step)
+        if toast_rect(mut w, state) is .Some(r) {
+            if r.y > 373.0 && r.y < 427.0 { between += 1 }
+        }
+    }
+    assert between >= 5
     assert toast_rect(mut w, state).is_none()
 }
 
@@ -838,28 +871,44 @@ test "the mat has a dot of 2 by 2 in each cell of 16" {
     assert pixels[(23 * TILE + 23) * 4] == 35
 }
 
-test "the border is outside of the capture, or of the grown canvas" {
-    // The capture is at 260, 120 of the mat, 160 by 136.
+test "the marks are outside of the capture, or of the grown canvas" {
+    // The capture is at 260, 120 of the mat, 160 by 136, so it ends at 420, 256.
     let state = opened()
-    let sides = border_rects(state)
-    assert sides[0] == ui.Rect { x: 259.0, y: 119.0, w: 162.0, h: 1.0 }
-    assert sides[1] == ui.Rect { x: 259.0, y: 256.0, w: 162.0, h: 1.0 }
-    assert sides[2] == ui.Rect { x: 259.0, y: 120.0, w: 1.0, h: 136.0 }
-    assert sides[3] == ui.Rect { x: 420.0, y: 120.0, w: 1.0, h: 136.0 }
+    let arms = mark_rects(state)
+    assert arms[0] == ui.Rect { x: 255.0, y: 115.0, w: 12.0, h: 1.0 }
+    assert arms[1] == ui.Rect { x: 255.0, y: 116.0, w: 1.0, h: 11.0 }
+    assert arms[2] == ui.Rect { x: 413.0, y: 115.0, w: 12.0, h: 1.0 }
+    assert arms[3] == ui.Rect { x: 424.0, y: 116.0, w: 1.0, h: 11.0 }
+    assert arms[4] == ui.Rect { x: 255.0, y: 260.0, w: 12.0, h: 1.0 }
+    assert arms[5] == ui.Rect { x: 255.0, y: 249.0, w: 1.0, h: 11.0 }
+    assert arms[6] == ui.Rect { x: 413.0, y: 260.0, w: 12.0, h: 1.0 }
+    assert arms[7] == ui.Rect { x: 424.0, y: 249.0, w: 1.0, h: 11.0 }
+    // The middle of the capture is at 340, 188.
+    assert arms[8] == ui.Rect { x: 334.0, y: 115.0, w: 12.0, h: 1.0 }
+    assert arms[9] == ui.Rect { x: 334.0, y: 260.0, w: 12.0, h: 1.0 }
+    assert arms[10] == ui.Rect { x: 255.0, y: 182.0, w: 1.0, h: 12.0 }
+    assert arms[11] == ui.Rect { x: 424.0, y: 182.0, w: 1.0, h: 12.0 }
     state.doc.add(arrow_of(line(-60, 36, 40, 36), 7))
     let area = live_canvas(state)
-    let grown = border_rects(state)
-    let left = 260.0 + area.x.to_f32()
+    let grown = mark_rects(state)
     assert area.x < -60
-    assert grown[2].x == left - 1.0
-    assert grown[0].x == left - 1.0
-    assert grown[3].x == 260.0 + (area.x + area.w).to_f32()
+    assert grown[0].x == 260.0 + area.x.to_f32() - 5.0
+    assert grown[7].x == 424.0
 }
 
-test "a capture that fills the mat has no border in sight" {
+test "the marks of a tiny capture do not touch" {
+    let arms = mark_rects(opened(5.0, 2.0))
+    assert arms[0].x + arms[0].w < arms[2].x
+    assert arms[1].y + arms[1].h < arms[5].y
+    for i in 8..12 {
+        assert arms[i].w == 0.0
+    }
+}
+
+test "a capture that fills the mat has no marks in sight" {
     let state = opened(680.0, 376.0)
-    for side in border_rects(state) {
-        assert side.w == 0.0
+    for arm in mark_rects(state) {
+        assert arm.w == 0.0
     }
 }
 

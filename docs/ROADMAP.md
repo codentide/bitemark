@@ -124,12 +124,13 @@ Decidido por Marco:
 
 - Flecha fina de cuerpo parejo, en lugar de la cola fina de M1.
 - El texto es una etiqueta roja con letra casi negra, con cuatro cortes que se alternan.
-- Fondo de puntos, y un borde alrededor de lo que sale en el PNG. Lo que el PNG crece lleva los mismos puntos, en el
-  mismo lugar que en la ventana. El borde no se exporta.
+- Fondo de puntos, y marcas en las esquinas y en el medio de cada lado de lo que sale en el PNG. Lo que el PNG crece lleva los mismos puntos, en el
+  mismo lugar que en la ventana. Las marcas no se exportan.
 - La barra mide 52, la altura de la barra unificada de macOS: así los botones de la ventana quedan centrados con las herramientas.
 - Al copiar, unas mandíbulas muerden el botón, que pasa a decir Copiado. Guardar y los errores se avisan abajo, con una etiqueta roja.
-  Todo se mueve por pasos, sin fundidos, y se va solo.
-- La ventana mide al menos 840 por 500: a una captura baja le queda lugar arriba y abajo, y a una angosta, a los costados.
+  La mordida va por pasos y el aviso se desliza, sin fundidos. Los dos se van solos.
+- La ventana se abre con 32 puntos de aire a cada lado de la captura, y mide al menos 840 por 500. El aire se puede quitar
+  achicando la ventana.
 - JetBrains Mono en la barra y en las etiquetas, e íconos Phosphor Bold. Guardar va primero, como botón secundario, y Copiar al final, en rojo.
 
 Decidido al construir:
