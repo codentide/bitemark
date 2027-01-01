@@ -580,11 +580,13 @@ test "an editor whose window could not be opened is dropped" {
 /// Answers for the system. What the resident program sends is in `/heard`, one message a line, and
 /// it is gone once that is empty and `/gone` is there. What is said to it goes to `/said`, the alerts
 /// to `/told`, and `/forward` says that the program was brought forward. `/reads` counts the reads.
+/// `/key-down` says that a key is held.
 priv layer FakeSystem(): System needs { std.sys.Fs } {
     fn screen_allowed() -> bool { !there("/no-screen") }
     fn bring_forward() {
         std.sys.Fs.write("/forward", [1u8]) catch { std.sys.IoError { .. } => return }
     }
+    fn key_down() -> bool { there("/key-down") }
     fn tell(message: str) { append("/told", message) }
     fn hear(mut link: bitemark.platform.Link) -> bitemark.platform.Heard {
         append("/reads", "r")
@@ -1580,5 +1582,55 @@ test "a copy that fails leaves its editor open, and says nothing to the icon" {
         assert ids(d) == [1] && runner.is_open(Win.Editor(1))
         assert d.editors[0].state.status == .CopyFailed
         assert heard_back().is_empty()
+    }
+}
+
+test "a held copy closes its editor when the key goes up, and not the one behind" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)
+        open_capture(mut d, mut runner)?
+        arrive("open\t/tmp/bitemark-2.png\t")?
+        std.sys.Fs.write("/tmp/bitemark-2.png", std.sys.Fs.read("/png")?)?
+        step(mut d, .Link)
+        spin(mut d, mut runner, 3)
+        let _ = heard_back()
+        std.sys.Fs.write("/key-down", [1u8])?
+        step(mut d, .Editor { id: 2, msg: .Copy })
+        spin(mut d, mut runner, 2)
+        // It repeats, longer than what the status lasts.
+        for _ in 0..40u64 {
+            step(mut d, .Tick)
+            step(mut d, .Editor { id: 2, msg: .Copy })
+            spin(mut d, mut runner, 1)
+        }
+        assert ids(d) == [1, 2] && heard_back().is_empty()
+        std.sys.Fs.remove("/key-down")?
+        step(mut d, .Tick)
+        spin(mut d, mut runner, 1)
+        assert ids(d) == [1] && heard_back() == ["bite"]
+    }
+}
+
+test "a key that never goes up does not keep a copied editor open" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)
+        open_capture(mut d, mut runner)?
+        std.sys.Fs.write("/key-down", [1u8])?
+        step(mut d, .Editor { id: 1, msg: .Copy })
+        spin(mut d, mut runner, 1)
+        ticks(mut d, lifetime(.Copied) - 1)
+        spin(mut d, mut runner, 1)
+        assert ids(d) == [1]
+        ticks(mut d, 1)
+        assert ends(mut d, mut runner)
+        assert d.editors.is_empty()
     }
 }

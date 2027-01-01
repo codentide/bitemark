@@ -271,6 +271,8 @@ priv fn macos_flush(mut link: Link) -> bool needs { Native } {
 
 priv fn macos_bring_forward() needs { Native } { Native.bring_forward() }
 
+priv fn macos_key_down() -> bool needs { Native } { Native.key_down() }
+
 priv fn macos_tell(message: str) needs { Native } { Native.tell(message) }
 
 priv fn macos_screen_allowed() -> bool needs { Native } { Native.screen_allowed() }

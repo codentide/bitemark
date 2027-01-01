@@ -30,6 +30,7 @@ pub struct MenuText {
 pub extern service Native {
     fn menu_update(shortcut: [u8], login: bool) = "bm_menu_update"
     fn bring_forward() = "bm_bring_forward"
+    fn key_down() -> bool = "bm_key_down"
     fn screen_allowed() -> bool = "bm_screen_allowed"
     fn ask_for_screen() = "bm_ask_for_screen"
     fn login_on() -> bool = "bm_login_on"
@@ -341,6 +342,15 @@ pub fn flush(mut link: Link) -> bool needs { Native } {
         .MacOs => macos_flush(mut link),
         .Windows => windows_flush(link),
         .Linux | .Wasm => linux_flush(link),
+    }
+}
+
+/// Whether any key but the modifiers is held right now.
+pub fn key_down() -> bool needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_key_down(),
+        .Windows => windows_key_down(),
+        .Linux | .Wasm => linux_key_down(),
     }
 }
 

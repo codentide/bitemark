@@ -166,6 +166,16 @@ void bm_bring_forward(void) {
     }
 }
 
+// Whether any key but the modifiers is held, also in a keyboard that is not QWERTY.
+bool bm_key_down(void) {
+    for (CGKeyCode code = 0; code < 128; code++) {
+        // From the right Cmd to fn. Caps Lock, one of them, may count as held while it is on.
+        if (code >= kVK_RightCommand && code <= kVK_Function) continue;
+        if (CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, code)) return true;
+    }
+    return false;
+}
+
 void bm_tell(const uint8_t *message, size_t len) {
     @autoreleasepool {
         // Without being the active app the alert could open behind the others.

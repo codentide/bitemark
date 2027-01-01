@@ -50,6 +50,7 @@ pub enum Start { Editor, Once(image.Image) }
 priv service System {
     fn screen_allowed() -> bool;
     fn bring_forward();
+    fn key_down() -> bool;
     fn tell(message: str);
     fn hear(mut link: bitemark.platform.Link) -> bitemark.platform.Heard;
     fn say(mut link: bitemark.platform.Link, line: str) -> bool;
@@ -59,6 +60,7 @@ priv service System {
 priv layer NativeSystem(): System needs { bitemark.platform.Native } {
     fn screen_allowed() -> bool { bitemark.platform.screen_allowed() }
     fn bring_forward() { bitemark.platform.bring_forward() }
+    fn key_down() -> bool { bitemark.platform.key_down() }
     fn tell(message: str) { bitemark.platform.tell(message) }
     fn hear(mut link: bitemark.platform.Link) -> bitemark.platform.Heard { bitemark.platform.hear(mut link) }
     fn say(mut link: bitemark.platform.Link, line: str) -> bool { bitemark.platform.say(mut link, line) }
@@ -806,10 +808,12 @@ priv fn tend_all(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bit
 }
 
 /// Closes the editors whose image was just copied, when the settings say so. The button goes with its
-/// window, so the icon of the menu bar bites instead.
+/// window, so the icon of the menu bar bites instead. A held Cmd+C repeats, and what is behind the
+/// window would copy too: it waits for the key, looked at in each tick of the status.
 priv fn close_copied(mut d: Desk) needs { System } {
     for i in 0..d.editors.len() {
         if !d.editors[i].copied { continue }
+        if d.panel.settings.close && d.editors[i].state.status == .Copied && System.key_down() { continue }
         d.editors[i].copied = false
         if !d.panel.settings.close { continue }
         d.closing.push(d.editors[i].id)

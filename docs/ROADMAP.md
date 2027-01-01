@@ -215,7 +215,8 @@ Fuera: actualizaciones automáticas y firma de Apple Developer. Sin ella, macOS 
 
 Límites conocidos:
 
-- Con dos pantallas, el editor se abre en la principal, y Pantalla completa quizá captura solo esa.
+- Con dos pantallas, el editor se abre en la principal, y Pantalla completa capturaría solo esa. La de 3 segundos,
+  también. No se probó: falta una segunda pantalla.
 - En un teclado que no es QWERTY, el atajo grabado puede caer en otra tecla.
 - Con dos ventanas abiertas o más, el editor se despierta unas 60 veces por segundo: lo hace `ui`.
 - Registrar el atajo puede salir bien aunque otra app ya lo use.
