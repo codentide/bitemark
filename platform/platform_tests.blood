@@ -300,7 +300,7 @@ test "render puts the bitmap of a text on white, blended, at its place and cut a
     // Inside, past the top left corner and past the bottom right one.
     for at in [bitemark.core.Point { x: 5, y: 7 }, bitemark.core.Point { x: -30, y: -12 }, bitemark.core.Point { x: width - 40, y: height - 18 }] {
         let doc = bitemark.core.Document {}
-        doc.add(bitemark.core.Annotation.Text { at: at, text: "ñandú", px: 28, w: w, h: h })
+        doc.add(bitemark.core.Annotation.Text { at: at, text: "ñandú", px: 28, w: w, h: h, cut: 0 })
         let out = bitemark.core.render(white, doc, bytes)?
         assert out.w == white.w && out.h == white.h
         let inked: u64 = 0
@@ -327,11 +327,11 @@ test "the second text of a document takes another cut" {
     let (w, h) = bitemark.core.text_size(bytes, "ñandú", 28)?
     let white = image.Image { w: w.to_u32(), h: (2 * h).to_u32(), pixels: Vec.filled((w * 2 * h * 4).to_u64(), 255) }
     let doc = bitemark.core.Document {}
-    doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point {}, text: "ñandú", px: 28, w: w, h: h })
+    doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point {}, text: "ñandú", px: 28, w: w, h: h, cut: 0 })
     // An arrow in between, outside of the image, does not count.
     let outside = bitemark.core.Line { from: bitemark.core.Point { x: -90, y: -90 }, to: bitemark.core.Point { x: -50, y: -90 } }
     doc.add(bitemark.core.Annotation.Arrow { line: outside, width: 4 })
-    doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point { y: h }, text: "ñandú", px: 28, w: w, h: h })
+    doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point { y: h }, text: "ñandú", px: 28, w: w, h: h, cut: 1 })
     let out = bitemark.core.render(white, doc, bytes)?
     let first = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h, 0)?
     let second = bitemark.core.text_bitmap(bytes, "ñandú", 28, w, h, 1)?

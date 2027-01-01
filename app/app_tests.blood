@@ -355,7 +355,7 @@ test "a click, a word and Enter add a text at that point" {
         assert state.doc.annotations.len() == 1
         let (wide, high) = bitemark.core.text_size(state.font.bytes.view_of(), "ñandú", 28)?
         let at = bitemark.core.Point { x: 26, y: 13 }
-        assert state.doc.annotations[0] == bitemark.core.Annotation.Text { at: at, text: "ñandú", px: 28, w: wide, h: high }
+        assert state.doc.annotations[0] == bitemark.core.Annotation.Text { at: at, text: "ñandú", px: 28, w: wide, h: high, cut: 0 }
         command_z(mut w, mut state)
         assert state.doc.annotations.is_empty()
     }
@@ -576,7 +576,7 @@ test "a text left of the capture keeps its place after the window shrinks" {
     resize_window(mut state, ui.Size { w: 680.0, h: 460.0 })
     // Starts 300 points left of the capture, past the left edge of the mat.
     let at = bitemark.core.Point { x: -300, y: 20 }
-    state.doc.add(bitemark.core.Annotation.Text { at: at, text: "abc", px: 28, w: 60, h: 34 })
+    state.doc.add(bitemark.core.Annotation.Text { at: at, text: "abc", px: 28, w: 60, h: 34, cut: 0 })
     let _ = matched(mut state, 7)
     let w = scene()
     let .Some(r) = image_rect(mut w, state, "ink0") else {
@@ -1251,9 +1251,9 @@ test "the dots take the density as a whole number, at least 1" {
 /// Text, arrow and text, as the document of the previews.
 priv fn two_labels() -> State {
     let state = opened()
-    state.doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point {}, text: "one", px: 28, w: 80, h: 46 })
+    state.doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point {}, text: "one", px: 28, w: 80, h: 46, cut: 0 })
     state.doc.add(arrow_of(line(10, 10, 60, 40), 7))
-    state.doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point { y: 60 }, text: "two", px: 28, w: 80, h: 46 })
+    state.doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point { y: 60 }, text: "two", px: 28, w: 80, h: 46, cut: 1 })
     state
 }
 
@@ -1261,7 +1261,7 @@ test "each preview takes the cut of its place among the texts" {
     let state = two_labels()
     let stale = matched(mut state, 7)
     assert stale.fresh[0].cut == 0 && stale.fresh[2].cut == 1
-    state.doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point {}, text: "three", px: 28, w: 113, h: 46 })
+    state.doc.add(bitemark.core.Annotation.Text { at: bitemark.core.Point {}, text: "three", px: 28, w: 113, h: 46, cut: 2 })
     let next = match_previews(state)
     assert next.keep == 3 && next.fresh[0].cut == 2
 }

@@ -268,7 +268,7 @@ priv fn bar(s: State, mut v: ui.View<Msg>) {
             let line = v.style(ui.Style { bg: .Some(color(LINE)) })
             v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 }, style: line })
         }
-        tool(s, mut v, "undo", .Undo, text.undo, false, s.doc.annotations.is_empty() && s.typing.is_none(), Msg.Undo)
+        tool(s, mut v, "undo", .Undo, text.undo, false, !s.doc.can_undo() && s.typing.is_none(), Msg.Undo)
         v.rect("gap", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
         let save = button_style(mut v, s.faces.regular, TEXT, RAISED, LINE, LINE)
         v.button_box("save", text.save.clone(), .Hug, .Fixed { pt: BUTTON_H }, save, Msg.Save)
@@ -475,7 +475,7 @@ priv fn mat(s: State, mut v: ui.View<Msg>) {
         marks(s, mut v)
         for i in 0..s.doc.annotations.len() {
             match s.doc.annotations[i] {
-                .Text { at, text: content, px, w, h } => {
+                .Text { at, text: content, px, w, h, .. } => {
                     if s.previews.get_view(i) is .Some(preview) {
                         if preview.id.raw != 0 && preview.px == px && preview.text == content {
                             let x = origin.x + at.x.to_f32() * s.scale
@@ -667,18 +667,9 @@ priv fn marks(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-/// A copy of an annotation, which is not `Copy` because of its text.
-priv fn copy_of(a: bitemark.core.Annotation) -> bitemark.core.Annotation {
-    match a {
-        .Arrow { line, width } => bitemark.core.Annotation.Arrow { line: line, width: width },
-        .Frame { line, width } => bitemark.core.Annotation.Frame { line: line, width: width },
-        .Text { at, text, px, w, h } => bitemark.core.Annotation.Text { at: at, text: text.clone(), px: px, w: w, h: h },
-    }
-}
-
 /// The annotation that confirming `typing` would add.
 priv fn written(s: State, typing: Typing) -> bitemark.core.Annotation {
-    bitemark.core.Annotation.Text { at: typing.at, text: typing.text.clone(), px: text_px(s), w: typing.w, h: typing.h }
+    bitemark.core.Annotation.Text { at: typing.at, text: typing.text.clone(), px: text_px(s), w: typing.w, h: typing.h, cut: bitemark.core.next_cut(s.doc) }
 }
 
 /// The canvas with the draft and the text being written in it, in image pixels.
@@ -687,7 +678,7 @@ priv fn live_canvas(s: State) -> bitemark.core.Rect {
     let high = (s.h / s.scale).round().to_u64().to_u32()
     let done = bitemark.core.canvas_of(wide, high, s.doc)
     let only = bitemark.core.Document { room: s.doc.room, pad: s.doc.pad }
-    if s.draft is .Some(draft) { only.add(copy_of(draft)) }
+    if s.draft is .Some(draft) { only.add(bitemark.core.copy_of(draft)) }
     if s.typing is .Some(typing) {
         if !typing.text.trim().is_empty() { only.add(written(s, typing)) }
     }
@@ -741,7 +732,7 @@ priv fn arrow(mut c: ui.canvas.Ctx, outline: [bitemark.core.Vertex; 7], origin: 
 /// The corners of the label of the text being written, in points of the mat: the place, size and
 /// cut that it will have when confirmed.
 priv fn label_corners(s: State, typing: Typing) -> [ui.canvas.Pt; 6] {
-    let cut = bitemark.core.cut_at(s.doc, s.doc.annotations.len())
+    let cut = bitemark.core.next_cut(s.doc)
     let outline = bitemark.core.label_outline(typing.w, typing.h, cut)
     let origin = mat_origin(s)
     let at = ui.canvas.Pt.new(origin.x + typing.at.x.to_f32() * s.scale, origin.y + typing.at.y.to_f32() * s.scale)
@@ -890,12 +881,12 @@ priv fn confirm(mut s: State) {
     s.doc.add(move done)
 }
 
-/// Compares `previews` with the annotations by index, up to the first text or size that differs.
+/// Compares `previews` with the annotations by index, up to the first text, size or cut that differs.
 pub fn match_previews(s: State) -> Stale {
     let keep: u64 = 0
     while keep < s.previews.len() && keep < s.doc.annotations.len() {
-        let wanted = preview_of(s.doc.annotations[keep], bitemark.core.cut_at(s.doc, keep))
-        if s.previews[keep].px != wanted.px || s.previews[keep].text != wanted.text { break }
+        let wanted = preview_of(s.doc.annotations[keep])
+        if s.previews[keep].px != wanted.px || s.previews[keep].text != wanted.text || s.previews[keep].cut != wanted.cut { break }
         keep += 1
     }
     let release: Vec<ui.ImageId> = []
@@ -904,16 +895,16 @@ pub fn match_previews(s: State) -> Stale {
     }
     let fresh: Vec<Preview> = []
     for i in keep..s.doc.annotations.len() {
-        fresh.push(preview_of(s.doc.annotations[i], bitemark.core.cut_at(s.doc, i)))
+        fresh.push(preview_of(s.doc.annotations[i]))
     }
     Stale { keep: keep, release: move release, fresh: move fresh }
 }
 
 /// The preview that `a` needs, with no image yet.
-priv fn preview_of(a: bitemark.core.Annotation, cut: u64) -> Preview {
+priv fn preview_of(a: bitemark.core.Annotation) -> Preview {
     match a {
-        .Text { text: content, px, .. } => Preview { text: content.clone(), px: px, cut: cut, id: ui.ImageId { raw: 0 } },
-        .Arrow { .. } | .Frame { .. } => Preview { text: "", px: 0, cut: cut, id: ui.ImageId { raw: 0 } },
+        .Text { text: content, px, cut, .. } => Preview { text: content.clone(), px: px, cut: cut, id: ui.ImageId { raw: 0 } },
+        .Arrow { .. } | .Frame { .. } => Preview { text: "", px: 0, cut: 0, id: ui.ImageId { raw: 0 } },
     }
 }
 

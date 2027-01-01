@@ -458,7 +458,7 @@ test "the exported PNG decodes to the rendered image" {
 }
 
 priv fn label(x: i64, y: i64, w: i64, h: i64) -> Annotation {
-    Annotation.Text { at: Point { x: x, y: y }, text: "hola", px: 16, w: w, h: h }
+    Annotation.Text { at: Point { x: x, y: y }, text: "hola", px: 16, w: w, h: h, cut: 0 }
 }
 
 priv fn text_fails(source: image.Image, doc: Document, font: [u8]) -> bool {
@@ -585,17 +585,17 @@ test "the padding of a label follows the font size" {
     assert text_margin(1) == 1 && text_rise(1) == 0
 }
 
-test "the cut of a text counts only the texts before it" {
-    let doc = doc_of(label(0, 0, 10, 10))
-    doc.add(arrow(1, 1, 30, 30, 5))
-    doc.add(label(0, 20, 10, 10))
+test "the next cut follows the one of the last text" {
+    assert next_cut(Document {}) == 0
+    let doc = doc_of(arrow(1, 1, 30, 30, 5))
+    assert next_cut(doc) == 0
+    doc.add(cut_label(0, 0, 0))
+    doc.add(cut_label(0, 20, 5))
     doc.add(box_of(2, 2, 20, 20, 3))
-    doc.add(label(0, 40, 10, 10))
-    assert cut_at(doc, 0) == 0
-    assert cut_at(doc, 1) == 1 && cut_at(doc, 2) == 1
-    assert cut_at(doc, 3) == 2 && cut_at(doc, 4) == 2
-    // Past the end: the cut of the next one.
-    assert cut_at(doc, 5) == 3 && cut_at(doc, 99) == 3
+    assert next_cut(doc) == 6
+    // The last of the list counts, not the largest.
+    doc.add(cut_label(0, 40, 2))
+    assert next_cut(doc) == 3
 }
 
 // Worked out from the sRGB transfer functions, apart from this code.
@@ -639,5 +639,278 @@ test "a grid without room for its dots has none" {
         for dot in dotted_at(-10, 50, cell, 0.0) {
             assert !dot
         }
+    }
+}
+
+priv fn cut_label(x: i64, y: i64, cut: u64) -> Annotation {
+    Annotation.Text { at: Point { x: x, y: y }, text: "hola", px: 16, w: 40, h: 24, cut: cut }
+}
+
+priv fn bold_font() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.read("assets/fonts/JetBrainsMono-Bold.ttf")?
+}
+
+/// Whether the document holds exactly these two annotations, in this order.
+priv fn holds(doc: Document, move first: Annotation, move second: Annotation) -> bool {
+    doc.annotations.len() == 2 && doc.annotations[0] == first && doc.annotations[1] == second
+}
+
+test "an add is undone and redone" {
+    let doc = Document {}
+    assert !doc.can_undo() && !doc.can_redo()
+    assert !doc.undo() && !doc.redo()
+    doc.add(arrow(1, 1, 30, 30, 5))
+    doc.add(cut_label(0, 0, 0))
+    assert doc.can_undo() && !doc.can_redo()
+    assert doc.undo()
+    assert doc.annotations.len() == 1 && doc.annotations[0] == arrow(1, 1, 30, 30, 5)
+    assert doc.can_undo() && doc.can_redo()
+    assert doc.undo()
+    assert doc.annotations.is_empty() && !doc.can_undo()
+    assert doc.redo()
+    assert doc.redo()
+    assert holds(doc, arrow(1, 1, 30, 30, 5), cut_label(0, 0, 0))
+    assert !doc.can_redo() && !doc.redo()
+}
+
+test "a replace is undone and redone" {
+    let doc = doc_of(cut_label(0, 0, 3))
+    doc.add(arrow(1, 1, 30, 30, 5))
+    assert doc.replace(0, cut_label(7, 8, 3))
+    assert holds(doc, cut_label(7, 8, 3), arrow(1, 1, 30, 30, 5))
+    assert doc.undo()
+    assert holds(doc, cut_label(0, 0, 3), arrow(1, 1, 30, 30, 5))
+    assert doc.redo()
+    assert holds(doc, cut_label(7, 8, 3), arrow(1, 1, 30, 30, 5))
+}
+
+test "a remove in the middle is undone in its place, and redone" {
+    let doc = doc_of(arrow(1, 1, 30, 30, 5))
+    doc.add(cut_label(0, 20, 4))
+    doc.add(box_of(2, 2, 20, 20, 3))
+    assert doc.remove(1)
+    assert holds(doc, arrow(1, 1, 30, 30, 5), box_of(2, 2, 20, 20, 3))
+    assert doc.undo()
+    assert doc.annotations.len() == 3
+    assert doc.annotations[0] == arrow(1, 1, 30, 30, 5)
+    assert doc.annotations[1] == cut_label(0, 20, 4)
+    assert doc.annotations[2] == box_of(2, 2, 20, 20, 3)
+    assert doc.redo()
+    assert holds(doc, arrow(1, 1, 30, 30, 5), box_of(2, 2, 20, 20, 3))
+}
+
+test "a new change forgets what could be redone" {
+    for change in 0..3u64 {
+        let doc = doc_of(arrow(1, 1, 30, 30, 5))
+        doc.add(box_of(2, 2, 20, 20, 3))
+        assert doc.undo()
+        assert doc.can_redo()
+        if change == 0 { doc.add(cut_label(0, 0, 0)) }
+        if change == 1 { assert doc.replace(0, cut_label(0, 0, 0)) }
+        if change == 2 { assert doc.remove(0) }
+        assert !doc.can_redo() && !doc.redo()
+        assert doc.undo()
+        assert doc.annotations.len() == 1 && doc.annotations[0] == arrow(1, 1, 30, 30, 5)
+    }
+}
+
+test "what changes nothing is not kept" {
+    let doc = Document {}
+    doc.annotations.push(cut_label(0, 0, 0))
+    // Written directly: not a change.
+    assert !doc.can_undo() && !doc.undo()
+    assert !doc.replace(0, cut_label(0, 0, 0))
+    assert !doc.replace(1, cut_label(5, 5, 0))
+    assert !doc.remove(1)
+    assert !doc.remove(std.u64.MAX)
+    assert !doc.can_undo()
+    assert doc.annotations.len() == 1
+
+    // Neither does it forget what could be redone.
+    doc.add(arrow(1, 1, 30, 30, 5))
+    assert doc.undo()
+    assert !doc.replace(0, cut_label(0, 0, 0))
+    assert !doc.remove(9)
+    assert !doc.can_undo() && doc.can_redo()
+    assert doc.redo()
+    assert holds(doc, cut_label(0, 0, 0), arrow(1, 1, 30, 30, 5))
+}
+
+test "moved shifts every point and keeps the sizes" {
+    assert moved(arrow(1, 2, 30, 40, 5), 10, -20) == arrow(11, -18, 40, 20, 5)
+    assert moved(box_of(30, 40, 1, 2, 3), -10, 20) == box_of(20, 60, -9, 22, 3)
+    assert moved(cut_label(4, 5, 2), 6, -7) == cut_label(10, -2, 2)
+}
+
+test "moved does not trap at the extremes of i64" {
+    let low = std.i64.MIN
+    let high = std.i64.MAX
+    assert moved(arrow(low, low, high, high, 5), high, high) == arrow(0, 0, LIMIT, LIMIT, 5)
+    assert moved(arrow(low, low, high, high, 5), low, low) == arrow(-LIMIT, -LIMIT, 0, 0, 5)
+    assert moved(box_of(high, low, low, high, 3), high, low) == box_of(LIMIT, -LIMIT, 0, 0, 3)
+    assert moved(cut_label(high, low, 1), high, low) == cut_label(LIMIT, -LIMIT, 1)
+}
+
+test "each end of an arrow is resized on its own, and it has no corners" {
+    let a = arrow(10, 20, 50, 60, 5)
+    assert resized(a, .From, 3, -4, [], 1, 100)? == arrow(13, 16, 50, 60, 5)
+    assert resized(a, .To, 3, -4, [], 1, 100)? == arrow(10, 20, 53, 56, 5)
+    let corners: [Grip; 4] = [.TopLeft, .TopRight, .BottomLeft, .BottomRight]
+    for grip in corners {
+        assert resized(a, grip, 3, -4, [], 1, 100)? == arrow(10, 20, 50, 60, 5)
+    }
+}
+
+test "each corner of a box moves its two sides" {
+    // Drawn from the bottom right: the result goes from the top left.
+    let a = box_of(50, 60, 10, 20, 4)
+    assert resized(a, .TopLeft, 3, -4, [], 1, 100)? == box_of(13, 16, 50, 60, 4)
+    assert resized(a, .TopRight, 3, -4, [], 1, 100)? == box_of(10, 16, 53, 60, 4)
+    assert resized(a, .BottomLeft, 3, -4, [], 1, 100)? == box_of(13, 20, 50, 56, 4)
+    assert resized(a, .BottomRight, 3, -4, [], 1, 100)? == box_of(10, 20, 53, 56, 4)
+    assert resized(a, .From, 3, -4, [], 1, 100)? == box_of(50, 60, 10, 20, 4)
+    assert resized(a, .To, 3, -4, [], 1, 100)? == box_of(50, 60, 10, 20, 4)
+}
+
+test "a box turned over keeps the corners in the order of the grip" {
+    let a = box_of(10, 20, 50, 60, 4)
+    assert resized(a, .TopLeft, 100, 100, [], 1, 100)? == box_of(110, 120, 50, 60, 4)
+    assert resized(a, .BottomRight, -100, -100, [], 1, 100)? == box_of(10, 20, -50, -40, 4)
+    assert resized(a, .TopRight, -100, 100, [], 1, 100)? == box_of(10, 120, -50, 60, 4)
+    let high = std.i64.MAX
+    assert resized(box_of(high, high, high, high, 4), .BottomRight, high, high, [], 1, 100)? == box_of(LIMIT, LIMIT, LIMIT, LIMIT, 4)
+}
+
+// The size of the label is set by hand, so that each factor is exact.
+priv fn big_label() -> Annotation {
+    Annotation.Text { at: Point { x: 10, y: 20 }, text: "hola", px: 20, w: 100, h: 50, cut: 3 }
+}
+
+/// Where the label must be at a size of `px`, with its left and top edges worked out from
+/// the corner that stays.
+priv fn label_at(font: [u8], px: i64, grip: Grip) -> Annotation fails { TextError } {
+    let (w, h) = text_size(font, "hola", px)?
+    let x = if grip == .TopLeft || grip == .BottomLeft { 110 - w } else { 10 }
+    let y = if grip == .TopLeft || grip == .TopRight { 70 - h } else { 20 }
+    Annotation.Text { at: Point { x: x, y: y }, text: "hola", px: px, w: w, h: h, cut: 3 }
+}
+
+test "each corner of a text scales it and leaves the opposite corner" {
+    let font = provide { std.sys.Host } { bold_font()? }
+    let bytes = font.view_of()
+    // Twice as wide, from each corner.
+    assert resized(big_label(), .BottomRight, 100, 0, bytes, 1, 200)? == label_at(bytes, 40, .BottomRight)?
+    assert resized(big_label(), .BottomLeft, -100, 0, bytes, 1, 200)? == label_at(bytes, 40, .BottomLeft)?
+    assert resized(big_label(), .TopRight, 100, 0, bytes, 1, 200)? == label_at(bytes, 40, .TopRight)?
+    assert resized(big_label(), .TopLeft, -100, 0, bytes, 1, 200)? == label_at(bytes, 40, .TopLeft)?
+    // The larger of the two ratios counts, and the size is rounded: 25.2 and then 29.6.
+    assert resized(big_label(), .BottomRight, 26, 0, bytes, 1, 200)? == label_at(bytes, 25, .BottomRight)?
+    assert resized(big_label(), .BottomRight, 26, 24, bytes, 1, 200)? == label_at(bytes, 30, .BottomRight)?
+    assert resized(big_label(), .TopLeft, 0, -24, bytes, 1, 200)? == label_at(bytes, 30, .TopLeft)?
+    assert resized(big_label(), .From, 100, 100, bytes, 1, 200)? == big_label()
+    assert resized(big_label(), .To, 100, 100, bytes, 1, 200)? == big_label()
+}
+
+test "a text stays between its limits with the opposite corner in place" {
+    let font = provide { std.sys.Host } { bold_font()? }
+    let bytes = font.view_of()
+    let grips: [Grip; 4] = [.TopLeft, .TopRight, .BottomLeft, .BottomRight]
+    for grip in grips {
+        let left = grip == .TopLeft || grip == .BottomLeft
+        let top = grip == .TopLeft || grip == .TopRight
+        let out: i64 = 10_000
+        let grown = resized(big_label(), grip, if left { -out } else { out }, if top { -out } else { out }, bytes, 12, 48)?
+        assert grown == label_at(bytes, 48, grip)?
+        // To the opposite corner, and far past it: a factor of 0 and a negative one.
+        let none = resized(big_label(), grip, if left { 100 } else { -100 }, if top { 50 } else { -50 }, bytes, 12, 48)?
+        assert none == label_at(bytes, 12, grip)?
+        let past = resized(big_label(), grip, if left { out } else { -out }, if top { out } else { -out }, bytes, 12, 48)?
+        assert past == label_at(bytes, 12, grip)?
+    }
+    let high = std.i64.MAX
+    assert resized(big_label(), .TopLeft, high, high, bytes, 12, 48)? == label_at(bytes, 12, .TopLeft)?
+    assert resized(big_label(), .BottomRight, high, high, bytes, 12, 48)? == label_at(bytes, 48, .BottomRight)?
+}
+
+test "a text without size is not resized, and a broken font fails" {
+    let flat = Annotation.Text { at: Point {}, text: "hola", px: 20, w: 0, h: 50, cut: 0 }
+    assert resized(flat, .BottomRight, 10, 10, [], 1, 100)? == flat
+    let low = Annotation.Text { at: Point {}, text: "hola", px: 20, w: 50, h: 0, cut: 0 }
+    assert resized(low, .BottomRight, 10, 10, [], 1, 100)? == low
+    assert (try resized(big_label(), .BottomRight, 10, 10, [], 1, 100)).is_err()
+}
+
+priv fn at(x: i64, y: i64) -> Point { Point { x: x, y: y } }
+
+test "an arrow is touched on its stroke and near its ends" {
+    let a = arrow(0, 0, 100, 0, 10)
+    assert touches(a, at(50, 0), 0) && touches(a, at(50, 5), 0) && touches(a, at(50, -5), 0)
+    assert !touches(a, at(50, 6), 0) && touches(a, at(50, 7), 2) && !touches(a, at(50, 8), 2)
+    assert touches(a, at(105, 0), 0) && !touches(a, at(106, 0), 0)
+    assert touches(a, at(-3, 4), 0) && !touches(a, at(-4, 4), 0)
+    assert touches(a, at(50, 5), -100)
+    // 5 pixels from a slanted one, whose width gives 1.
+    let slanted = arrow(0, 0, 60, 80, 2)
+    assert touches(slanted, at(30, 40), 0)
+    assert !touches(slanted, at(26, 43), 3) && touches(slanted, at(26, 43), 4)
+    assert !touches(arrow(5, 5, 5, 5, 10), at(5, 5), 100)
+}
+
+test "a box is touched on its four sides and not inside" {
+    let boxes = [box_of(10, 10, 90, 90, 4), box_of(90, 90, 10, 10, 4), box_of(10, 90, 90, 10, 4)]
+    for i in 0..boxes.len() {
+        for p in [at(10, 50), at(90, 50), at(50, 10), at(50, 90), at(12, 50), at(8, 50), at(50, 88), at(10, 10)] {
+            assert touches(boxes[i], p, 0)
+        }
+        for p in [at(13, 50), at(7, 50), at(50, 50), at(50, 13), at(50, 93)] {
+            assert !touches(boxes[i], p, 0)
+            assert touches(boxes[i], p, 1) == (p != at(50, 50))
+        }
+    }
+    assert !touches(box_of(5, 5, 5, 5, 10), at(5, 5), 100)
+    assert touches(box_of(5, 0, 5, 10, 2), at(5, 5), 0)
+}
+
+test "a text is touched only inside its label" {
+    let a = cut_label(10, 20, 0)
+    assert touches(a, at(10, 20), 0) && touches(a, at(30, 30), 0) && touches(a, at(49, 43), 0)
+    for p in [at(9, 20), at(10, 19), at(50, 43), at(49, 44)] {
+        assert !touches(a, p, 0) && !touches(a, p, 100)
+    }
+    assert !touches(label(0, 0, 0, 10), at(0, 0), 100)
+    assert !touches(label(0, 0, 10, 0), at(0, 0), 100)
+}
+
+test "touching does not trap at the extremes of i64" {
+    let low = std.i64.MIN
+    let high = std.i64.MAX
+    assert touches(arrow(low, low, high, high, 5), at(0, 0), 0)
+    assert !touches(box_of(low, low, high, high, 5), at(0, 0), 0)
+    assert touches(box_of(low, low, high, high, 5), at(0, 0), high)
+    assert !touches(arrow(0, 0, 10, 0, 2), at(high, low), 0)
+    assert !touches(cut_label(0, 0, 0), at(high, high), high)
+}
+
+test "removing the first of three texts leaves the labels of the others as they were" {
+    let font = provide { std.sys.Host } { bold_font()? }
+    let bytes = font.view_of()
+    let (w, h) = text_size(bytes, "hola", 24)?
+    let source = solid(w.to_u32(), (3 * h).to_u32(), 255)
+    let doc = Document {}
+    for i in 0..3u64 {
+        let cut = next_cut(doc)
+        assert cut == i
+        doc.add(Annotation.Text { at: at(0, i.to_i64() * h), text: "hola", px: 24, w: w, h: h, cut: cut })
+    }
+    let before = render(source, doc, bytes)?
+    assert doc.remove(0)
+    let after = render(source, doc, bytes)?
+    let from = (w * h * 4).to_u64()
+    for i in from..before.pixels.len() {
+        assert after.pixels[i] == before.pixels[i]
+    }
+    // The first row is now the plain capture.
+    for i in 0..from {
+        assert after.pixels[i] == 255
     }
 }

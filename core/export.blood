@@ -15,10 +15,10 @@ pub fn render(source: image.Image, doc: Document, font: [u8]) -> image.Image fai
         match doc.annotations[i] {
             .Arrow { line, width } => paint_arrow(mut out, canvas, arrow_outline(line, width), light.view_of())?,
             .Frame { line, width } => paint_frame(mut out, canvas, frame_sides(line, width)),
-            .Text { at, text: content, px, w, h } => {
+            .Text { at, text: content, px, w, h, cut } => {
                 let area = overlap(text_bounds(at, w, h), canvas)
                 if !is_empty(area) {
-                    paint_text(mut out, canvas, area, at, text_bitmap(font, content, px, w, h, cut_at(doc, i))?, light.view_of())
+                    paint_text(mut out, canvas, area, at, text_bitmap(font, content, px, w, h, cut)?, light.view_of())
                 }
             }
         }
