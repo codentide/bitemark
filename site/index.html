@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:">
+<title>Bitemark, a screenshot tool for macOS</title>
+<meta name="description" content="Press a hotkey, select an area, and it is on your clipboard. Point at what matters with arrows, boxes and text. Open source, written in Blood.">
+<meta name="theme-color" content="#0D0D0D">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/JetBrainsMono-ExtraBold.woff2" as="font" type="font/woff2" crossorigin>
+<script src="lang.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<i id="heat" aria-hidden="true"></i>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="./"><svg viewBox="0 0 100 100" aria-hidden="true"><path fill-rule="evenodd" d="M52 97.5L95.5 96L97 5L46 3L3 6L4.5 95zM84 84L16 85L17 46L24.6 45.9L33 74L41.5 45.6L58.4 45.4L67 74L75.7 45.1L83 45z"/></svg>Bitemark</a>
+  <a class="nav" href="#try"><span lang="en">tools</span><span lang="es">herramientas</span></a>
+  <a class="nav" href="https://github.com/codentide/bitemark/releases"><span lang="en">changelog</span><span lang="es">novedades</span></a>
+  <a class="gh" href="https://github.com/codentide/bitemark">GitHub ↗</a>
+  <a class="btn main" href="#install"><span lang="en">Get it<i> for macOS</i></span><span lang="es">Descargar<i> para macOS</i></span></a>
+  <div class="langs"><button data-lang="en" title="English">EN</button><button data-lang="es" title="Español">ES</button></div>
+</header>
+
+<main>
+<div class="hero">
+  <canvas class="sky" id="sky" aria-hidden="true"></canvas>
+  <div class="lead">
+    <h1><span lang="en"><span>Leave</span><span>a bite</span><span>mark.</span></span><span lang="es"><span>Deja</span><span>tu</span><span>mordida.</span></span></h1>
+    <p><span lang="en">Bitemark, a <b class="ink">SCREENSHOT TOOL</b> that gets your point across.</span><span lang="es">Bitemark, una <b class="ink">APP DE CAPTURAS</b> para que se entienda a la primera.</span></p>
+    <p class="t2"><span lang="en">Press a hotkey and select an area. When you let go of the mouse, it is already on your clipboard.</span><span lang="es">Presiona el atajo y selecciona un área. Al soltar el mouse, ya está en tu portapapeles.</span></p>
+  </div>
+  <button class="stage" id="stage" data-en="Take a bite of the window" data-es="Morder la ventana"><canvas class="art" id="art"></canvas><span class="sel"><i></i><i></i><i></i><i></i><span class="tri"><span lang="en">click to bite</span><span lang="es">clic para morder</span></span><span class="ink">840 × 840</span></span></button>
+  <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/codentide/bitemark/main/scripts/install.sh | bash</code><button><svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><path d="M216,28H88A12,12,0,0,0,76,40V76H40A12,12,0,0,0,28,88V216a12,12,0,0,0,12,12H168a12,12,0,0,0,12-12V180h36a12,12,0,0,0,12-12V40A12,12,0,0,0,216,28ZM156,204H52V100H156Zm48-48H180V88a12,12,0,0,0-12-12H100V52H204Z"/></svg><span lang="en">Copy</span><span lang="es">Copiar</span></button></div>
+  <div class="under sm t2"><a href="https://github.com/codentide/bitemark/blob/main/scripts/install.sh"><span lang="en">Read the script first ↗</span><span lang="es">Leer el script antes ↗</span></a><a href="#install"><span lang="en">Or download the .dmg</span><span lang="es">O descargar el .dmg</span></a><span><span lang="en">Apple silicon, macOS 15 or later. Early build.</span><span lang="es">Apple silicon, macOS 15 o posterior. Versión temprana.</span></span></div>
+</div>
+
+<section class="part" id="try">
+  <div class="intro"><div><h2><span lang="en">Try it here</span><span lang="es">Pruébala aquí</span></h2><p class="t2"><span lang="en">This is the editor, rebuilt for this page. Draw on the capture, then copy it and paste it in a chat. It stays in your browser.</span><span lang="es">Este es el editor, rehecho para esta página. Dibuja sobre la captura, cópiala y pégala en un chat. Todo queda en tu navegador.</span></p></div><p class="tri"><span lang="en">Drag to point at something.</span><span lang="es">Arrastra para señalar algo.</span></p></div>
+  <div class="win" id="editor">
+    <div class="bar">
+      <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+      <button class="tool" data-tool="arrow" data-en="Arrow" data-es="Flecha"><svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><path d="M204,64V168a12,12,0,0,1-24,0V93L72.49,200.49a12,12,0,0,1-17-17L163,76H88a12,12,0,0,1,0-24H192A12,12,0,0,1,204,64Z"/></svg></button>
+      <button class="tool" data-tool="frame" data-en="Box" data-es="Cuadro"><svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><path d="M216,36H40A20,20,0,0,0,20,56V200a20,20,0,0,0,20,20H216a20,20,0,0,0,20-20V56A20,20,0,0,0,216,36Zm-4,160H44V60H212Z"/></svg></button>
+      <button class="tool" data-tool="text" data-en="Text" data-es="Texto"><svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><path d="M212,56V88a12,12,0,0,1-24,0V68H140V188h20a12,12,0,0,1,0,24H96a12,12,0,0,1,0-24h20V68H68V88a12,12,0,0,1-24,0V56A12,12,0,0,1,56,44H200A12,12,0,0,1,212,56Z"/></svg></button>
+      <i class="sep"></i>
+      <button class="tool" id="undo" data-en="Undo" data-es="Deshacer"><svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><path d="M236,144a68.07,68.07,0,0,1-68,68H80a12,12,0,0,1,0-24h88a44,44,0,0,0,0-88H61l27.52,27.51a12,12,0,0,1-17,17l-48-48a12,12,0,0,1,0-17l48-48a12,12,0,1,1,17,17L61,76H168A68.08,68.08,0,0,1,236,144Z"/></svg></button>
+      <button class="btn save" id="save"><span lang="en">Save</span><span lang="es">Guardar</span></button>
+      <button class="btn main bite" id="copy"><span id="copyWords"><span lang="en">Copy</span><span lang="es">Copiar</span></span><svg id="jaws" viewBox="0 0 80 28" aria-hidden="true"></svg></button>
+    </div>
+    <div class="mat" id="mat"><canvas id="view" role="img"></canvas></div>
+    <div class="footbar"><b id="size"></b><span>100%</span><b data-state="new"><span lang="en">not saved</span><span lang="es">sin guardar</span></b><span data-state="saved" hidden><span lang="en">saved</span><span lang="es">guardado</span></span><span class="keys"><span><span lang="en">undo</span><span lang="es">deshacer</span><kbd>⌘Z</kbd></span><span><span lang="en">save</span><span lang="es">guardar</span><kbd>⌘S</kbd></span><span><span lang="en">copy</span><span lang="es">copiar</span><kbd>⌘C</kbd></span></span></div>
+  </div>
+  <p class="said sm" id="said" role="status"></p>
+  <ol class="steps sm">
+    <li><b><span lang="en">Press</span><span lang="es">Presiona</span> <kbd>⇧⌘2</kbd></b><span class="t2"><span lang="en">From any app. You can change it.</span><span lang="es">Desde cualquier app. Se puede cambiar.</span></span></li>
+    <li><b><span lang="en">Select</span><span lang="es">Selecciona</span></b><span class="t2"><span lang="en">An area. Let go, and you can paste it.</span><span lang="es">Un área. Al soltar, ya la puedes pegar.</span></span></li>
+    <li><b><span lang="en">Mark, if you need to</span><span lang="es">Marca, si hace falta</span></b><span class="t2"><span lang="en">An arrow, a box or a few words.</span><span lang="es">Una flecha, un cuadro o unas palabras.</span></span></li>
+    <li><b><span lang="en">Press</span><span lang="es">Presiona</span> <kbd>⌘C</kbd></b><span class="t2"><span lang="en">It copies with your marks and closes.</span><span lang="es">Copia con tus marcas y se cierra.</span></span></li>
+  </ol>
+</section>
+
+<section class="part" id="what">
+  <h2><span lang="en">What it does</span><span lang="es">Qué hace</span></h2><p class="t2"><span lang="en">It lives in the menu bar and stays out of the way.</span><span lang="es">Vive en la barra de menú y no estorba.</span></p>
+  <ul class="grid">
+    <li><div class="pic" aria-hidden="true"><canvas class="art" data-art="hills"></canvas><i class="marks"></i></div><h3><span lang="en">Captures</span><span lang="es">Captura</span></h3><p><span lang="en">An area, or the whole screen.</span><span lang="es">Un área o la pantalla completa.</span></p></li>
+    <li><div class="pic" aria-hidden="true"><canvas class="art" data-art="watch"></canvas></div><h3><span lang="en">Waits 3 seconds</span><span lang="es">Espera 3 segundos</span></h3><p><span lang="en">Time to open the menu you want in the picture.</span><span lang="es">Tiempo para abrir el menú que quieres mostrar.</span></p></li>
+    <li><div class="pic" aria-hidden="true"><canvas class="art" data-art="board"></canvas></div><h3><span lang="en">Opens images</span><span lang="es">Abre imágenes</span></h3><p><span lang="en">A file, or what is on your clipboard.</span><span lang="es">Un archivo o lo que tengas en el portapapeles.</span></p></li>
+    <li><div class="pic" aria-hidden="true"><canvas class="art" data-art="grow"></canvas><i class="marks was"></i><i class="marks now"></i></div><h3><span lang="en">Grows</span><span lang="es">Crece</span></h3><p><span lang="en">Draw past the edge, and the image grows to fit.</span><span lang="es">Si dibujas más allá del borde, la imagen crece.</span></p></li>
+    <li><div class="pic" aria-hidden="true"><canvas class="art" data-art="moon"></canvas></div><h3><span lang="en">Sleeps</span><span lang="es">Duerme</span></h3><p><span lang="en">About 17 MB of memory while it waits. The download is 2.1 MB.</span><span lang="es">Unos 17 MB de memoria mientras espera. La descarga pesa 2,1 MB.</span></p></li>
+    <li><div class="pic" aria-hidden="true"><canvas class="art" data-art="lock"></canvas></div><h3><span lang="en">Keeps it here</span><span lang="es">No sale de tu Mac</span></h3><p><span lang="en">There is no account, and nothing is uploaded.</span><span lang="es">No hay cuenta y no se sube nada.</span></p></li>
+  </ul>
+  <p class="after sm t3"><span lang="en">It speaks English and Spanish, following your system.</span><span lang="es">Habla español e inglés, según tu sistema.</span></p>
+</section>
+
+<section class="part cols">
+  <div><h2><span lang="en">Written in Blood</span><span lang="es">Hecha en Blood</span></h2><p class="t2"><span lang="en">Blood is a new language, still in pre-alpha. Bitemark is a whole app made with it. This function gives the arrow its seven corners. Point at one to find its line.</span><span lang="es">Blood es un lenguaje nuevo, todavía en pre-alpha. Bitemark es una app completa hecha con él. Esta función da las siete esquinas de la flecha. Señala una para encontrar su línea.</span></p><svg class="points" id="points" viewBox="0 0 300 190" aria-hidden="true"></svg></div>
+  <div>
+    <div class="file sm"><a href="https://github.com/codentide/bitemark/blob/main/core/document.blood">core/document.blood ↗</a><a href="https://github.com/codentide/bitemark/blob/main/docs/BLOOD-NOTES.md"><span lang="en">What we learned about Blood ↗</span><span lang="es">Lo que aprendimos de Blood (en inglés) ↗</span></a></div>
+    <div class="code" tabindex="0" role="region" data-en="Code of the arrow" data-es="Código de la flecha"><pre><span class="c">/// The corners of the filled arrow: tail, neck, barb, tip, barb, neck, tail.</span>
+<span class="k">pub</span> <span class="k">fn</span> arrow_outline(line: Line, width: i64) -&gt; [Vertex; 7] {
+    <span class="k">let</span> from = Vertex { x: limited(line.from.x).to_f64(), y: limited(line.from.y).to_f64() }
+    <span class="k">let</span> tip = Vertex { x: limited(line.to.x).to_f64(), y: limited(line.to.y).to_f64() }
+    <span class="k">let</span> dx = tip.x - from.x
+    <span class="k">let</span> dy = tip.y - from.y
+    <span class="k">let</span> len = (dx * dx + dy * dy).sqrt()
+    <span class="k">if</span> len == 0.0 || width &lt;= 0 { <span class="k">return</span> [from, from, from, from, from, from, from] }
+    <span class="k">let</span> w = limited(width).to_f64()
+    <span class="c">// Short arrows shrink as a whole, so the head never gets longer than the line.</span>
+    <span class="k">let</span> k = std.f64.min(1.0, len / (5.0 * w))
+    <span class="k">let</span> head = 2.6 * w * k
+    <span class="k">let</span> dir = Vertex { x: dx / len, y: dy / len }
+    <span class="k">let</span> neck = len - 0.84 * head
+    <span class="k">let</span> barb = len - head
+    [
+<span data-i="1">        along(from, dir, 0.0, 0.24 * w * k),</span>
+<span data-i="2">        along(from, dir, neck, 0.24 * w * k),</span>
+<span data-i="3">        along(from, dir, barb, 1.0 * w * k),</span>
+<span data-i="4">        tip,</span>
+<span data-i="5">        along(from, dir, barb, -1.0 * w * k),</span>
+<span data-i="6">        along(from, dir, neck, -0.24 * w * k),</span>
+<span data-i="7">        along(from, dir, 0.0, -0.24 * w * k),</span>
+    ]
+}</pre></div>
+  </div>
+</section>
+
+<section class="part cols" id="install">
+  <div><h2><span lang="en">Install</span><span lang="es">Instalar</span></h2><p class="t2"><span lang="en">You need a Mac with Apple silicon and macOS 15 or later.</span><span lang="es">Necesitas una Mac con Apple silicon y macOS 15 o posterior.</span></p></div>
+  <div>
+    <div class="way">
+      <h3><span lang="en">With a command</span><span lang="es">Con un comando</span></h3>
+      <p class="t2"><span lang="en">It downloads the last release, checks who signed it and puts it in Applications. Run it again to update.</span><span lang="es">Descarga la última versión, revisa quién la firmó y la pone en Aplicaciones. Ejecútalo otra vez para actualizar.</span></p>
+      <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/codentide/bitemark/main/scripts/install.sh | bash</code><button><svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><path d="M216,28H88A12,12,0,0,0,76,40V76H40A12,12,0,0,0,28,88V216a12,12,0,0,0,12,12H168a12,12,0,0,0,12-12V180h36a12,12,0,0,0,12-12V40A12,12,0,0,0,216,28ZM156,204H52V100H156Zm48-48H180V88a12,12,0,0,0-12-12H100V52H204Z"/></svg><span lang="en">Copy</span><span lang="es">Copiar</span></button></div>
+      <p class="under sm"><a href="https://github.com/codentide/bitemark/blob/main/scripts/install.sh"><span lang="en">Read the script first ↗</span><span lang="es">Leer el script antes ↗</span></a></p>
+    </div>
+    <div class="way">
+      <h3><span lang="en">With the disk image</span><span lang="es">Con la imagen de disco</span></h3>
+      <p class="t2"><span lang="en">Open it and drag Bitemark to Applications.</span><span lang="es">Ábrela y arrastra Bitemark a Aplicaciones.</span></p>
+      <div class="row"><a class="btn" href="https://github.com/codentide/bitemark/releases/latest"><svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><path d="M228,152v56a20,20,0,0,1-20,20H48a20,20,0,0,1-20-20V152a12,12,0,0,1,24,0v52H204V152a12,12,0,0,1,24,0Zm-108.49,8.49a12,12,0,0,0,17,0l40-40a12,12,0,0,0-17-17L140,123V40a12,12,0,0,0-24,0v83L96.49,103.51a12,12,0,0,0-17,17Z"/></svg><span lang="en">Download the .dmg</span><span lang="es">Descargar el .dmg</span></a><span class="sm t3"><span lang="en">2.1 MB</span><span lang="es">2,1 MB</span></span></div>
+      <div class="warn">
+        <p><b class="ink"><span lang="en">BLOCKED ONCE</span><span lang="es">BLOQUEADA UNA VEZ</span></b></p>
+        <p><span lang="en">macOS blocks it the first time, because it is not signed with an Apple Developer account. To open it:</span><span lang="es">macOS la bloquea la primera vez, porque no está firmada con una cuenta de Apple Developer. Para abrirla:</span></p>
+        <ol>
+          <li><span><span lang="en">Open Bitemark and choose <b>Done</b> in the warning. Do not move it to the Trash.</span><span lang="es">Abre Bitemark y elige <b>Listo</b> en el aviso. No la muevas al basurero.</span></span></li>
+          <li><span><span lang="en">Go to <b>System Settings > Privacy &amp; Security</b>, and at the end choose <b>Open Anyway</b>.</span><span lang="es">Ve a <b>Ajustes del Sistema > Privacidad y seguridad</b> y, al final, elige <b>Abrir igualmente</b>.</span></span></li>
+        </ol>
+      </div>
+    </div>
+    <div class="way">
+      <h3><span lang="en">The permission it asks for</span><span lang="es">El permiso que pide</span></h3>
+      <p class="t2"><span lang="en">On the first capture, macOS asks to let Bitemark record your screen and audio. It is a single permission for both. Bitemark only takes still pictures, when you ask for one. It does not record sound.</span><span lang="es">En la primera captura, macOS pide permiso para que Bitemark grabe la pantalla y el audio. Es un solo permiso para las dos cosas. Bitemark solo toma imágenes fijas, cuando se lo pides. No graba sonido.</span></p>
+    </div>
+  </div>
+</section>
+
+<section class="part cols">
+  <div><h2><span lang="en">Not there yet</span><span lang="es">Lo que falta</span></h2><p class="t2"><span lang="en">It works, and it can still change a lot.</span><span lang="es">Funciona, y todavía puede cambiar mucho.</span></p></div>
+  <ul class="list">
+    <li class="tri"><span lang="en"><b>Hiding secrets.</b> There is no pixelate yet, so do not use it for that.</span><span lang="es"><b>Tapar secretos.</b> Todavía no hay pixelado, así que no la uses para eso.</span></li>
+    <li class="tri"><span lang="en">Cropping, and moving or resizing a mark after drawing it.</span><span lang="es">Recortar, y mover o cambiar de tamaño una marca ya dibujada.</span></li>
+    <li class="tri"><span lang="en">Backgrounds for sharing.</span><span lang="es">Fondos para compartir.</span></li>
+    <li class="tri"><span lang="en">Windows and Linux.</span><span lang="es">Windows y Linux.</span></li>
+  </ul>
+</section>
+<section class="end"><canvas class="art" id="jaw" aria-hidden="true"></canvas><h2><span lang="en">Show where<br>it hurts.</span><span lang="es">Muestra<br>dónde duele.</span></h2><a class="btn main" href="#install"><span lang="en">Get it for macOS</span><span lang="es">Descargar para macOS</span></a></section>
+</main>
+
+<footer class="foot"><a href="https://github.com/codentide/bitemark">GitHub</a><a href="https://github.com/codentide/bitemark/blob/main/LICENSE"><span lang="en">MIT license</span><span lang="es">Licencia MIT</span></a><span><span lang="en">Not affiliated with Blood.</span><span lang="es">No está afiliada a Blood.</span></span></footer>
+</div>
+<script src="main.js"></script>
+</body>
+</html>

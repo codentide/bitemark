@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="brand/readme-dark.png">
-  <img src="brand/readme-light.png" alt="Leave a bite mark. Bitemark is a screenshot tool for people who explain things with arrows.">
+  <img src="brand/readme-light.png" alt="Leave a bite mark. Bitemark is a screenshot tool that gets your point across.">
 </picture>
 
 # Bitemark
