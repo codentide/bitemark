@@ -1,6 +1,6 @@
 Package {
     name: "bitemark"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "bitemark.main"
     toolchain: "0.0.28"
     ffi: Ffi {
