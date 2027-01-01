@@ -36,12 +36,24 @@ are added when the milestone is verified.
 - Lint `unwired_export` reports a public function that only tests call. It is expected until a later unit
   calls it.
 - A `*_tests.blood` file in the same namespace can call a `priv fn`.
+- `blood check core` says ok while another folder still calls a function with its old signature. Finish with a plain
+  `blood check`.
+- `dbg` in a test prints nothing without `blood test --show-output`.
+- Tests run from the root of the package, so they can read `assets/`.
+- `provide { std.sys.MemFs }` gives an in-memory disk, with `std.sys.Fs.symlink(target, link)`.
 - Lint `unmarked_copy` reports an enum whose payloads are all `Copy` when it does not derive it.
 - `assert try f(x) is .Err(_)` does not compile. Write `assert (try f(x)).is_err()`.
 - A test holds no `std.sys.Fs`. To read the real disk: `provide { std.sys.Host } { platform_call()? }`.
 - `dbg(x)` returns `x`, so as the last line of a test it fails with `type_mismatch`. Write `let _ = dbg(x)`.
 - Tests with a real font pass with broken glyph code if they only ask for painted pixels. Assert sizes and where
   the ink is, and try broken versions of the code.
+
+**The system**
+
+- `ui.Window.font` takes a family or a path, not bytes, and we found no way to embed a file in the program: ship it beside.
+- The path of the program: an `extern service` with `_NSGetExecutablePath`, its symbol in `ffi: Ffi { symbols: [...] }`, and
+  the service provided in `main`. Links are not resolved: follow them with `std.sys.Fs.read_link`.
+- A package cannot contain a symbolic link: `blood build` refuses to load it.
 
 **Packages**
 
@@ -69,6 +81,14 @@ are added when the milestone is verified.
   Give clear pixels the color of the drawing.
 - `win.set_logical_size` on an open window does not update the layout by itself: the resize event is held back for
   changes made from code. At start it works.
+- `ui.Box.w` is `.Fill` by default: a `col` used as a wrapper inside a `row` takes the free space. Give it `.Fixed`.
+- `ui.Stack` ignores vertical alignment, and `Insets` cannot be negative: -1 counts as 0.
+- An uploaded image is stretched to the size in points it is shown at. Build it at that size times the density of the
+  screen, or it is blurred at 2x.
+- `ui.Window.open(..., ui.SurfaceMode.Headless {})` registers fonts without showing a window.
+- `ui.Window.read_pixels` reads the frame of a real window, also with the screen locked, when `screencapture` fails.
+- Ligatures: register a font with `calt=0`, or `->` looks different in a field than when drawn with `text.font`.
+- `ui.desktop.clipboard_write_png` copies a PNG that other apps can paste.
 - Synthetic clicks do not reach the window. To see a state, build a scratch copy that starts in it.
 
 **Fonts and drawing**
@@ -82,6 +102,4 @@ are added when the milestone is verified.
 
 **Not proven on a real system yet**
 
-- `ui.desktop.clipboard_write_png` copies a PNG. Tested only with the memory clipboard (`ui.desktop.Host.Memory`).
 - `ui.Window.register_hotkey` registers a global hotkey. `spikes/hotkey` compiles, but it has not been run.
-- `ui.WindowHost.read_pixels` reads the window's pixels.

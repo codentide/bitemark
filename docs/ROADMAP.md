@@ -31,6 +31,7 @@ bitemark/
 |---|---|
 | M0. Base | Carpetas armadas y una captura con flecha se copia al clipboard. Programa de prueba del atajo global |
 | M1. Editor | Cuadro, texto y undo |
+| M1a. Estilo | El editor con el aspecto de Bitemark: barra, flecha, etiqueta y tipografía |
 | M1b. Ajustar | Mover, arrastrar y agrandar lo ya puesto |
 | M2. Acabado | Recorte, pixelado y fondo con degradado, esquinas redondeadas y sombra |
 | M3. MVP | Atajo global y `.app`: se usa sin terminal |
@@ -82,9 +83,10 @@ Decidido por Marco al probar M0:
 - Mover y estirar una anotación ya puesta espera a M1b.
 - La barra ocupa la franja del título: modos y deshacer con ícono, Copiar y Guardar PNG con texto.
 - El texto se escribe sobre la imagen, donde se hizo clic. Enter confirma y Escape cancela.
-- La captura va pegada a los bordes de la ventana y, si es más chica, centrada sobre un fondo a cuadros.
+- La captura va pegada a los bordes de la ventana y, si es más chica, centrada sobre un fondo a cuadros
+  (M1a los cambia por puntos).
 - Lo que se dibuja o escribe fuera de la captura agranda el PNG, en gris muy oscuro (`#1c1c1e`).
-- Tipografía: Arial Bold del sistema por ahora. La ruta vive solo en `platform/`.
+- Tipografía: Arial Bold del sistema. M1a la cambia por JetBrains Mono.
 
 Decidido al construir:
 
@@ -113,6 +115,42 @@ Límites conocidos:
 - `ș`, `ț`, `Ǻ` y similares pierden de 1 a 3 píxeles arriba o abajo. Las letras del español salen enteras.
 - El hebreo y el árabe saldrían en orden invertido. Visto solo en el código.
 - macOS redondea las esquinas de la ventana y tapa las puntas de abajo de una captura que la llena. El PNG sale entero.
+
+## M1a. Estilo
+
+Queda: el editor con el aspecto de Bitemark, sin funciones nuevas. Las reglas están en `.claude/skills/bitemark-design/`.
+
+Decidido por Marco:
+
+- Flecha fina de cuerpo parejo, en lugar de la cola fina de M1.
+- El texto es una etiqueta roja con letra casi negra, con cuatro cortes que se alternan.
+- Fondo de puntos, y un borde alrededor de lo que sale en el PNG. Ni los puntos ni el borde se exportan.
+- JetBrains Mono en la barra y en las etiquetas, e íconos Phosphor Bold. Guardar PNG va primero y Copiar al final, en rojo.
+
+Decidido al construir:
+
+- Las fuentes viajan en `assets/fonts/`. La app las busca junto al binario y en `../Resources/fonts/`: la `.app` de M3 tiene
+  que copiarlas ahí, con `OFL.txt`. Sin ellas abre igual, sin la herramienta de texto.
+- Los íconos están dentro del código. Los originales y su licencia MIT quedan en `assets/icons/`.
+- El rojo de las anotaciones sale de una sola constante, `core.RED`.
+
+Se verifica:
+
+1. Los checks de M1 siguen en verde.
+2. La flecha tiene cuerpo parejo y cabeza simétrica, igual en pantalla y en el PNG.
+3. El rojo sale de una sola constante: 220, 34, 60.
+4. La barra coincide con el mock aprobado y entra completa a 680 de ancho.
+5. El texto sale como etiqueta roja, respeta lo que se escribió y coincide en pantalla y en el PNG.
+
+Lo prueba Marco: anotar una captura clara, una oscura y una con rojo, y pegarlas en otra app.
+
+Fuera: mover o agrandar anotaciones, elegir color, tema claro e ícono de la app.
+
+Límites conocidos:
+
+- Sobre una captura del mismo rojo, las flechas y los cuadros no se ven.
+- Si la ventana se achica mientras se escribe cerca del borde de arriba, las letras se separan de su etiqueta hasta confirmar.
+- `platform/` nombra una función de macOS para encontrar el programa: falta ver si enlaza en Windows y Linux.
 
 ## M1b. Ajustar
 
@@ -186,7 +224,6 @@ Referencia de la prueba de viabilidad (no comparable todavía): abrir una imagen
 
 ## Pendiente de decidir
 
-- La tipografía definitiva del texto (hoy, Arial Bold del sistema).
 - Licencia.
 - Idioma del README.
 - Cuándo publicar el repo en GitHub.
