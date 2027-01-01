@@ -18,6 +18,8 @@ priv fn linux_menu_update(_shortcut: str, _login: bool) {}
 
 priv fn linux_bring_forward() {}
 
+priv fn linux_tell(_message: str) {}
+
 priv fn linux_screen_allowed() -> bool { true }
 
 priv fn linux_ask_for_screen() {}

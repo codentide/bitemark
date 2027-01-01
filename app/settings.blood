@@ -97,7 +97,8 @@ pub struct Panel {
 
 @derive(Copy, Eq) pub enum Refusal { NeedsModifier, NotAKey, Taken, NotRegistered, NotStored }
 
-@derive(Copy, Eq) pub enum PanelMsg { Record, Key { key: ui.KeyIn, mods: ui.Mods }, PickFolder, SystemFolder, OpenPrivacy }
+/// `Stop` says that the keys of a new shortcut can no longer arrive.
+@derive(Copy, Eq) pub enum PanelMsg { Record, Key { key: ui.KeyIn, mods: ui.Mods }, Stop, PickFolder, SystemFolder, OpenPrivacy }
 
 /// What the app has to do after a message.
 @derive(Copy, Eq) pub enum Wish { None, Listen, Use(Shortcut), PickFolder, SystemFolder, OpenPrivacy }
@@ -110,10 +111,29 @@ pub fn on_panel(mut p: Panel, msg: PanelMsg) -> Wish {
             .Listen
         }
         .Key { key, mods } => pressed(mut p, key, mods),
-        .PickFolder => .PickFolder,
-        .SystemFolder => .SystemFolder,
-        .OpenPrivacy => .OpenPrivacy,
+        .Stop => if stop(mut p) { Wish.Listen } else { Wish.None },
+        // Any other button also ends the recording.
+        .PickFolder => {
+            let _ = stop(mut p)
+            .PickFolder
+        }
+        .SystemFolder => {
+            let _ = stop(mut p)
+            .SystemFolder
+        }
+        .OpenPrivacy => {
+            let _ = stop(mut p)
+            .OpenPrivacy
+        }
     }
+}
+
+/// True when it was recording.
+priv fn stop(mut p: Panel) -> bool {
+    if !p.recording { return false }
+    p.recording = false
+    p.refused = .None
+    true
 }
 
 priv fn pressed(mut p: Panel, key: ui.KeyIn, mods: ui.Mods) -> Wish {
@@ -393,6 +413,8 @@ priv fn button(mut v: ui.View<PanelMsg>, action: Action, faces: Faces, recording
                 .Key { key, .. } => .Send(PanelMsg.Key { key: key, mods: event.mods }),
                 // A key without Cmd or Ctrl arrives as text.
                 .Text { text: typed } => .Send(PanelMsg.Key { key: .Char { ch: first_scalar(typed) }, mods: event.mods }),
+                // Without the focus the keys go elsewhere.
+                .Blur => .Send(PanelMsg.Stop),
                 _ => .Pass,
             }
         }

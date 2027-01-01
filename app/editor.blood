@@ -18,7 +18,7 @@ namespace bitemark.app
 }
 
 /// What the user asked for and the run loop has not done yet.
-@derive(Copy, Eq) pub enum Request { None, Copy, Save }
+@derive(Copy, Eq) pub enum Request { Copy, Save }
 
 @derive(Copy, Eq) pub enum Status { None, Copied, Saved, CopyFailed, SaveFailed, MissingGlyph }
 
@@ -52,7 +52,10 @@ pub struct State {
     pub scale: f32 = 1.0,
     pub win: ui.Size = ui.Size { w: 0.0, h: 0.0 },
     pub lang: Lang = .En,
-    pub request: Request = .None,
+    /// In the order they were asked, each one once.
+    pub requests: Vec<Request> = [],
+    /// A save failed, and its notice has not been up for long enough to be read.
+    priv unseen: bool = false,
     pub status: Status = .None,
     /// Ticks since `status` was set, which move its animation and end it.
     pub age: u64 = 0,
@@ -65,8 +68,9 @@ pub struct State {
     pub previews: Vec<Preview> = [],
     /// Whether the marks of the document are in a file.
     pub saved: bool = false,
-    /// The name of the last file saved.
+    /// The name of the last file saved, and the folder it went to.
     pub file: str = "",
+    priv saved_in: str = "",
     /// Where files are saved. Empty is the current folder.
     pub folder: str = "",
     /// Pixels per point of the screen.
@@ -96,6 +100,8 @@ const MIN_DRAG: f32 = 8.0
 
 /// How often a status gets older. The jaws move one step each time.
 const TICK_MS: i64 = 60
+/// The ticks that the notice of a failed save takes to be read.
+const SEEN_TICKS: u64 = 16
 /// The ticks that the jaws take to close over the Copy button, and then to open.
 const BITE: u64 = 3
 
@@ -345,7 +351,18 @@ priv fn block(mut c: ui.canvas.Ctx, r: ui.Rect, ink: ui.Color) {
 pub fn notify(mut s: State, status: Status) {
     s.status = status
     s.age = 0
+    if status == .SaveFailed { s.unseen = true }
+    if status == .Saved { s.unseen = false }
     if has_toast(status) { s.told = status }
+}
+
+/// Puts the notice of a failed save back up, if something else took its place.
+priv fn remind(mut s: State) {
+    if s.status != .SaveFailed { notify(mut s, .SaveFailed) }
+}
+
+priv fn queue(mut s: State, request: Request) {
+    if !s.requests.contains(request) { s.requests.push(request) }
 }
 
 /// A copy has no toast, because its button tells it.
@@ -780,14 +797,15 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         Msg.Copy => {
             confirm(mut s)
-            s.request = .Copy
+            queue(mut s, .Copy)
         }
         Msg.Save => {
             confirm(mut s)
-            s.request = .Save
+            queue(mut s, .Save)
         }
         Msg.Tick => {
             s.age += 1
+            if s.status == .SaveFailed && s.age >= SEEN_TICKS { s.unseen = false }
             if s.age >= lifetime(s.status) { s.status = .None }
         }
     }

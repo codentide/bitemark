@@ -31,7 +31,7 @@ priv fn code_of_hold(wanted: Option<Shortcut>) -> u32 {
 
 /// Takes the queued jobs and does the ones of the panel, logging what the hotkey was set to.
 /// A shortcut with the code `refused` is not accepted. True when the menu has to change.
-priv fn do_wishes(mut d: Desk, mut log: Vec<u32>, refused: u32 = 0) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.desktop.Host } {
+priv fn do_wishes(mut d: Desk, mut log: Vec<u32>, refused: u32 = 0) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host } {
     let jobs = std.mem.take(mut d.jobs)
     let renamed = false
     for job in jobs {
@@ -155,7 +155,7 @@ test "Settings opens once, and starts clean each time" {
 }
 
 test "closing Settings while it records sets the hotkey again" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
         let d = new_desk()
         let log: Vec<u32> = []
         record(mut d)
@@ -170,7 +170,7 @@ test "closing Settings while it records sets the hotkey again" {
 }
 
 test "cancelling the recording sets the hotkey again" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
         let d = new_desk()
         let log: Vec<u32> = []
         record(mut d)
@@ -182,7 +182,7 @@ test "cancelling the recording sets the hotkey again" {
 }
 
 test "an accepted shortcut is set, stored and shown in the menu" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
         let d = new_desk()
         let log: Vec<u32> = []
         record(mut d)
@@ -199,7 +199,7 @@ test "an accepted shortcut is set, stored and shown in the menu" {
 }
 
 test "a refused shortcut puts the old one back and keeps recording" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
         let d = new_desk()
         let log: Vec<u32> = []
         record(mut d)
@@ -216,7 +216,7 @@ test "a refused shortcut puts the old one back and keeps recording" {
 }
 
 test "a shortcut that cannot be stored holds for the session" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
         // A file where the folder goes.
         std.sys.Fs.write("/config", [1u8])?
         let d = new_desk()
@@ -230,7 +230,7 @@ test "a shortcut that cannot be stored holds for the session" {
 }
 
 test "without the menu bar no hotkey is ever set" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
         let d = new_desk(false)
         let log: Vec<u32> = []
         record(mut d)
@@ -244,7 +244,7 @@ test "without the menu bar no hotkey is ever set" {
 }
 
 test "the folder of the settings reaches the open editors and the new ones" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory } {
         let d = new_desk()
         let log: Vec<u32> = []
         add(mut d)
@@ -282,7 +282,7 @@ priv layer Ran(): std.sys.Process needs { std.sys.Process, std.sys.Fs } {
 }
 
 test "the privacy button asks the system for its settings" {
-    provide { std.sys.MemFs, std.sys.Process.Test, Ran(), std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, Ran(), std.sys.Stdio.Null, ui.desktop.Host.Memory } {
         let d = new_desk()
         let log: Vec<u32> = []
         step(mut d, .Panel(.OpenPrivacy))
@@ -294,20 +294,34 @@ test "the privacy button asks the system for its settings" {
 
 test "an image comes from a chosen file or from the clipboard" {
     provide { std.sys.MemFs, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk()
         let png = bitemark.core.export_png(shot_source(), bitemark.core.Document {}, [])?
         std.sys.Fs.write("/shot.png", png)?
         std.sys.Fs.write("/broken.png", [1u8, 2u8])?
-        assert chosen_image().is_none()
+        assert chosen_image(mut d).is_none()
+        // A cancelled dialog is not a failure.
+        assert d.failures.is_empty()
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/broken.png"]))
-        assert chosen_image().is_none()
+        assert chosen_image(mut d).is_none()
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/missing.png"]))
+        assert chosen_image(mut d).is_none()
+        assert d.failures == [.Image, .Image]
+        d.failures.clear()
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/shot.png"]))
-        let .Some(chosen) = chosen_image() else { assert false; return }
+        let .Some(chosen) = chosen_image(mut d) else { assert false; return }
         assert chosen.w == 160 && chosen.h == 136
-        assert ui.desktop.MemoryDesktopCtrl.open_calls()[2].allowed_extensions == ["png"]
-        assert pasted_image().is_none()
+        assert ui.desktop.MemoryDesktopCtrl.open_calls()[3].allowed_extensions == ["png"]
+        assert pasted_image(mut d).is_none()
+        assert d.failures == [.Clipboard]
+        d.failures.clear()
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "pasteboard busy" }))
+        assert pasted_image(mut d).is_none()
+        assert d.failures == [.Other]
+        d.failures.clear()
         ui.desktop.MemoryDesktopCtrl.set_clipboard_png(.Some(move png))
-        let .Some(pasted) = pasted_image() else { assert false; return }
+        let .Some(pasted) = pasted_image(mut d) else { assert false; return }
         assert pasted.w == 160 && pasted.h == 136
+        assert d.failures.is_empty()
     }
 }
 
@@ -469,7 +483,7 @@ test "the Settings screen records a shortcut through its window" {
 }
 
 test "a hotkey that is not set is told each time Settings opens, and after a cancel" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
         let d = new_desk()
         let log: Vec<u32> = []
         assert open_settings(mut d, true)
@@ -499,24 +513,35 @@ test "a hotkey that is not set is told each time Settings opens, and after a can
 
 test "an editor whose window could not be opened is dropped" {
     provide { std.sys.MemFs, std.sys.Stdio.Null } {
-        let d = new_desk(false)
+        let d = new_desk()
         add(mut d)
         add(mut d)
         drop_unopened(mut d) { win => win == .Editor(1) }
         assert ids(d) == [2]
+        assert d.failures == [.Window]
         drop_unopened(mut d) { win => win == .Editor(2) }
         assert d.editors.is_empty()
     }
 }
 
 /// Answers for the system. The choices that wait in the menu are the bytes of `/menu`: 1 for
-/// Settings and 2 to quit.
+/// Settings and 2 to quit. The alerts go to `/told`, and `/forward` says that the program was
+/// brought forward. Changing the login item fails while `/no-login` is there.
 priv layer FakeSystem(): System needs { std.sys.Fs } {
     fn screen_allowed() -> bool { true }
     fn ask_for_screen() {}
-    fn bring_forward() {}
+    fn bring_forward() {
+        std.sys.Fs.write("/forward", [1u8]) catch { std.sys.IoError { .. } => return }
+    }
     fn login_on() -> bool { false }
-    fn set_login(on: bool) fails { bitemark.platform.Error } {}
+    fn set_login(on: bool) fails { bitemark.platform.Error } {
+        let broken = std.sys.Fs.exists("/no-login") catch { std.sys.IoError { .. } => false }
+        if broken { fail bitemark.platform.Error.Failed { message: "no login item" } }
+    }
+    fn tell(message: str) {
+        let before = told()
+        std.sys.Fs.write("/told", std.bytes.of_str("$before$message\n")) catch { std.sys.IoError { .. } => return }
+    }
     fn menu_open(text: bitemark.platform.MenuText) -> i32 fails { bitemark.platform.Error } { -1 }
     fn menu_next(fd: i32) -> Option<bitemark.platform.Choice> {
         let waiting = std.sys.Fs.read("/menu") catch { std.sys.IoError { .. } => return .None }
@@ -527,11 +552,34 @@ priv layer FakeSystem(): System needs { std.sys.Fs } {
     fn menu_update(shortcut: str, login: bool) {}
 }
 
-/// Stands in for the program that takes captures: it writes `/png` to the file it is given.
+priv fn told() -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read("/told") catch { std.sys.IoError { .. } => return "" }
+    std.text.from_utf8_slice(bytes.view_of()) catch { std.Malformed { .. } => return "not text" }
+}
+
+/// Stands in for the programs that are run. Asked for a capture it writes `/png` to the file it is
+/// given, nothing while `/cancel` is there, and fails while `/fail` is. Anything else is the
+/// question for the folder of the system, which is the content of `/system-folder`.
 priv layer FakeShots(): std.sys.Process needs { std.sys.Process, std.sys.Fs } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
-        std.sys.Fs.write(cmd.args[cmd.args.len() - 1], std.sys.Fs.read("/png")?)?
-        std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+        let last = cmd.args[cmd.args.len() - 1].clone()
+        let code: u8 = 0
+        let stderr = ""
+        let stdout = ""
+        if !last.ends_with(".png") {
+            if std.sys.Fs.exists("/system-folder")? {
+                let folder = std.sys.Fs.read("/system-folder")?
+                stdout = std.text.from_utf8_slice(folder.view_of()) catch { std.Malformed { .. } => "/malformed" }
+            } else {
+                stdout = "/shots"
+            }
+        } else if std.sys.Fs.exists("/fail")? {
+            code = 1
+            stderr = "cannot capture"
+        } else if !std.sys.Fs.exists("/cancel")? {
+            std.sys.Fs.write(last, std.sys.Fs.read("/png")?)?
+        }
+        std.sys.Output { status: .Code { code: code }, stdout: move stdout, stderr: move stderr }
     }
     ..
 }
@@ -629,6 +677,8 @@ test "a save writes its file, also when the editor is closed right after it" {
         step(mut d, .Editor { id: 1, msg: .Save })
         spin(mut d, mut runner, 1)?
         assert std.sys.Fs.exists("/shots/Bitemark 1970-01-01 00.00.00.png")?
+        // Unsaved again: the same marks would write nothing.
+        d.editors[0].state.saved = false
         step(mut d, .Editor { id: 1, msg: .Save })
         step(mut d, .Closed(.Editor(1)))
         assert ids(d) == [1]
@@ -638,7 +688,54 @@ test "a save writes its file, also when the editor is closed right after it" {
     }
 }
 
-test "an editor whose file cannot be saved when it closes stays open and says so" {
+priv fn ticks(mut d: Desk, count: u64) {
+    for _ in 0..count {
+        step(mut d, .Tick)
+    }
+}
+
+/// Ages the notice of the first editor up to the tick before it counts as read, and then past it.
+priv fn read_notice(mut d: Desk) {
+    ticks(mut d, SEEN_TICKS - 1 - d.editors[0].state.age)
+    assert d.editors[0].state.unseen
+    ticks(mut d, 1)
+    assert !d.editors[0].state.unseen
+}
+
+/// An editor whose save has just failed.
+priv fn fail_a_save(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, ui.WindowHost, System } fails { bitemark.platform.Error } {
+    step(mut d, .Hotkey)
+    spin(mut d, mut runner, 2)?
+    d.editors[0].state.folder = "/missing"
+    step(mut d, .Editor { id: 1, msg: .Save })
+    spin(mut d, mut runner, 1)?
+    assert d.editors[0].state.status == .SaveFailed && d.editors[0].state.unseen
+}
+
+test "a failed save keeps its editor from closing until its notice is read" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = running_desk()
+        let runner = headless()
+        defer runner.close()
+        fail_a_save(mut d, mut runner)?
+        step(mut d, .Closed(.Editor(1)))
+        spin(mut d, mut runner, 2)?
+        assert ids(d) == [1]
+        assert runner.is_open(Win.Editor(1))
+        // A drag takes the notice away before it was read: closing brings it back.
+        step(mut d, .Editor { id: 1, msg: .Drag { kind: .Move, from: bitemark.core.Point { x: 0, y: 0 }, to: bitemark.core.Point { x: 80, y: 80 } } })
+        assert d.editors[0].state.status == .None
+        step(mut d, .Closed(.Editor(1)))
+        assert ids(d) == [1]
+        assert d.editors[0].state.status == .SaveFailed && d.editors[0].state.age == 0
+        read_notice(mut d)
+        step(mut d, .Closed(.Editor(1)))
+        assert d.editors.is_empty()
+    }
+}
+
+test "a save that fails as its editor closes keeps it open" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
         prepare()?
         let d = running_desk()
@@ -654,9 +751,191 @@ test "an editor whose file cannot be saved when it closes stays open and says so
         assert d.closing.is_empty()
         assert d.editors[0].state.status == .SaveFailed
         assert runner.is_open(Win.Editor(1))
-        // Closed again, with nothing to do, it goes.
+    }
+}
+
+test "a save that goes well takes the mark away" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = running_desk()
+        let runner = headless()
+        defer runner.close()
+        fail_a_save(mut d, mut runner)?
+        d.editors[0].state.folder = "/shots"
+        step(mut d, .Editor { id: 1, msg: .Save })
+        spin(mut d, mut runner, 1)?
+        assert !d.editors[0].state.unseen
         step(mut d, .Closed(.Editor(1)))
         assert d.editors.is_empty()
+    }
+}
+
+test "the program does not end while a failed save has not been read" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = running_desk()
+        let runner = headless()
+        defer runner.close()
+        fail_a_save(mut d, mut runner)?
+        std.sys.Fs.remove("/forward")?
+        // Cmd+Q, in the next turn.
+        step(mut d, .Quit)
+        spin(mut d, mut runner, 2)?
+        assert std.sys.Fs.exists("/forward")?
+        // And from the menu.
+        click_menu(2)?
+        step(mut d, .Menu)
+        spin(mut d, mut runner, 2)?
+        assert ids(d) == [1]
+        read_notice(mut d)
+        step(mut d, .Quit)
+        spin(mut d, mut runner, 1)?
+        assert !one_turn(mut d, mut runner, bitemark.platform.Fonts {})?
+    }
+}
+
+test "quitting does the pending requests first, and a save that fails then stops it" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = running_desk()
+        let runner = headless()
+        defer runner.close()
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 2)?
+        d.editors[0].state.folder = "/missing"
+        step(mut d, .Editor { id: 1, msg: .Save })
+        step(mut d, .Quit)
+        spin(mut d, mut runner, 2)?
+        assert d.editors[0].state.unseen
+        d.editors[0].state.folder = "/shots"
+        step(mut d, .Editor { id: 1, msg: .Save })
+        step(mut d, .Quit)
+        spin(mut d, mut runner, 1)?
+        assert std.sys.Fs.list("/shots")?.len() == 1
+        assert !one_turn(mut d, mut runner, bitemark.platform.Fonts {})?
+    }
+}
+
+test "the resident program tells what failed in an alert, and drops what is pressed meanwhile" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = running_desk()
+        let runner = headless()
+        defer runner.close()
+        // A capture that is cancelled says nothing.
+        std.sys.Fs.write("/cancel", [1u8])?
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 2)?
+        assert told() == ""
+        choose(mut d, .Clipboard)
+        spin(mut d, mut runner, 1)?
+        assert told() == "There is no image on the clipboard.\n"
+        assert d.deaf && d.failures.is_empty()
+        step(mut d, .Hotkey)
+        assert d.jobs.is_empty()
+        spin(mut d, mut runner, 1)?
+        std.sys.Fs.remove("/told")?
+        std.sys.Fs.write("/fail", [1u8])?
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 2)?
+        assert told() == "The screen could not be captured.\n"
+        std.sys.Fs.remove("/told")?
+        std.sys.Fs.write("/no-login", [1u8])?
+        choose(mut d, .Login)
+        spin(mut d, mut runner, 1)?
+        assert told() == "The login setting could not be changed.\n"
+        assert d.editors.is_empty()
+    }
+}
+
+test "with one image a failure is not told in an alert" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk(false)
+        assert pasted_image(mut d).is_none()
+        assert d.failures.is_empty()
+    }
+}
+
+test "each failure has its words" {
+    let all: [Failure; 6] = [.Capture, .Image, .Clipboard, .Login, .Window, .Other]
+    let spanish: [str; 6] = [
+        "No se pudo capturar la pantalla.",
+        "No se pudo leer esa imagen.",
+        "No hay ninguna imagen en el portapapeles.",
+        "No se pudo cambiar el inicio de sesión.",
+        "No se pudo abrir la ventana.",
+        "No se pudo completar la acción.",
+    ]
+    let english: [str; 6] = [
+        "The screen could not be captured.",
+        "That image could not be read.",
+        "There is no image on the clipboard.",
+        "The login setting could not be changed.",
+        "The window could not be opened.",
+        "The action could not be completed.",
+    ]
+    for i in 0..6 {
+        assert alert_text(.Es, all[i]) == spanish[i]
+        assert alert_text(.En, all[i]) == english[i]
+    }
+}
+
+test "the recording ends when Settings loses the focus or another button is pressed" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk()
+        let log: Vec<u32> = []
+        record(mut d)
+        let _ = do_wishes(mut d, mut log)
+        step(mut d, .Changed { win: .Settings, focused: false })
+        assert !d.panel.recording
+        let _ = do_wishes(mut d, mut log)
+        assert log == [0u32, FIRST.code]
+        step(mut d, .Panel(.Record))
+        let _ = do_wishes(mut d, mut log)
+        step(mut d, .Panel(.PickFolder))
+        assert !d.panel.recording
+        // The hotkey comes back before the dialog opens.
+        assert d.jobs.len() == 2 && d.jobs[0] == .Wish(.Listen) && d.jobs[1] == .Wish(.PickFolder)
+    }
+}
+
+test "the folder of the system is read again before an editor opens and with Settings" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = running_desk()
+        let runner = headless()
+        defer runner.close()
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 2)?
+        assert d.editors[0].state.folder == "/shots"
+        std.sys.Fs.write("/system-folder", std.bytes.of_str("/second"))?
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 2)?
+        assert d.editors[0].state.folder == "/second" && d.editors[1].state.folder == "/second"
+        std.sys.Fs.write("/system-folder", std.bytes.of_str("/third"))?
+        step(mut d, .OpenSettings)
+        spin(mut d, mut runner, 1)?
+        assert d.panel.system_folder == "/third" && d.editors[0].state.folder == "/third"
+        std.sys.Fs.write("/system-folder", std.bytes.of_str("/fourth"))?
+        step(mut d, .Panel(.SystemFolder))
+        spin(mut d, mut runner, 1)?
+        assert d.panel.system_folder == "/fourth" && d.editors[1].state.folder == "/fourth"
+    }
+}
+
+test "a folder with a line break in its path is refused" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk()
+        let log: Vec<u32> = []
+        for path in ["/two\nlines", "/return\r"] {
+            ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([path.clone()]))
+            step(mut d, .Panel(.PickFolder))
+            let _ = do_wishes(mut d, mut log)
+            assert d.panel.settings.folder == ""
+            assert d.failures == [.Other]
+            assert !std.sys.Fs.exists("/config/settings")?
+            d.failures.clear()
+        }
     }
 }
 

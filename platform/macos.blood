@@ -218,6 +218,8 @@ priv fn macos_menu_update(shortcut: str, login: bool) needs { Native } { Native.
 
 priv fn macos_bring_forward() needs { Native } { Native.bring_forward() }
 
+priv fn macos_tell(message: str) needs { Native } { Native.tell(message) }
+
 priv fn macos_screen_allowed() -> bool needs { Native } { Native.screen_allowed() }
 
 priv fn macos_ask_for_screen() needs { Native } { Native.ask_for_screen() }

@@ -27,13 +27,15 @@ priv fn now() -> std.time.DateTime needs { std.sys.Clock } {
     std.time.local(at) catch { std.sys.IoError { .. } => std.time.utc(at) }
 }
 
-/// Writes a new file with the PNG.
+/// Writes a new file with the PNG, unless the marks are already in one of this folder.
 priv fn save(mut s: State, source: image.Image, font: [u8]) -> Status needs { std.sys.Fs, std.sys.Clock } {
+    if s.saved && s.saved_in == s.folder && is_there(std.path.join(s.folder, s.file)) { return .Saved }
     try {
         let png = bitemark.core.export_png(source, s.doc, font)?
         let path = free_path(s.folder, file_name(now()))?
         std.sys.Fs.write_atomic(path, png.view_of())?
         s.file = std.path.file_name(path) catch { NotFound => path.clone() }
+        s.saved_in = s.folder.clone()
         s.saved = true
         Status.Saved
     } catch {
@@ -44,17 +46,23 @@ priv fn save(mut s: State, source: image.Image, font: [u8]) -> Status needs { st
     }
 }
 
-/// Does the pending request, if any, and records how it went.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+}
+
+/// Does the pending requests in the order they were asked, and records how each one went.
 pub fn perform(mut s: State, source: image.Image, font: [u8]) needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
-    match s.request {
-        .None => {}
-        .Copy => notify(mut s, copy(s, source, font)),
-        .Save => {
-            let status = save(mut s, source, font)
-            notify(mut s, status)
+    let failed = false
+    for request in std.mem.take(mut s.requests) {
+        let status: Status = match request {
+            .Copy => copy(s, source, font),
+            .Save => save(mut s, source, font),
         }
+        if status == .SaveFailed { failed = true }
+        notify(mut s, status)
     }
-    s.request = .None
+    // How a later request went does not take the place of a failed save.
+    if failed { remind(mut s) }
 }
 
 /// Points per image pixel: the size the capture had on a screen with `density` pixels

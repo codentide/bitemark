@@ -36,7 +36,7 @@ else
     sign="-"
     signed="signed ad hoc (no \"$identity\" certificate, see scripts/certificate.sh): macOS may ask for the screen permission again after each build"
 fi
-/usr/bin/codesign --force --sign "$sign" "$new"
+/usr/bin/codesign --force --options runtime --sign "$sign" "$new"
 /usr/bin/codesign --verify --strict "$new"
 
 if [[ -e "$app" ]]; then

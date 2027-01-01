@@ -33,6 +33,7 @@ pub extern service Native {
     fn ask_for_screen() = "bm_ask_for_screen"
     fn login_on() -> bool = "bm_login_on"
     fn set_login(on: bool) -> i32 = "bm_set_login"
+    fn tell(message: [u8]) = "bm_tell"
 }
 
 /// The font that texts are drawn with. No bytes means that none was loaded.
@@ -149,6 +150,15 @@ pub fn bring_forward() needs { Native } {
         .MacOs => macos_bring_forward(),
         .Windows => windows_bring_forward(),
         .Linux | .Wasm => linux_bring_forward(),
+    }
+}
+
+/// Shows `message` in an alert with one button, and waits until the user closes it.
+pub fn tell(message: str) needs { Native } {
+    match std.os.target() {
+        .MacOs => macos_tell(message),
+        .Windows => windows_tell(message),
+        .Linux | .Wasm => linux_tell(message),
     }
 }
 

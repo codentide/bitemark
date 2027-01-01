@@ -208,6 +208,30 @@ test "Escape and Cancel stop recording" {
     assert !probe.panel.recording && last_wish(probe) == .Listen
 }
 
+test "the recording stops when its button loses the focus" {
+    let probe = Probe { panel: panel(.En, false) }
+    let w = window()
+    turn_of(mut w, probe)
+    press_button(mut w, mut probe, "shortcut", "change")
+    press_button(mut w, mut probe, "folder", "choose")
+    assert !probe.panel.recording
+    // The button says that it lost the focus, before the other one does what it does.
+    assert probe.wishes.contains(.PickFolder)
+    assert probe.wishes.len() == 3 && probe.wishes[1] == .Listen
+}
+
+test "any other button ends the recording" {
+    let others: [PanelMsg; 4] = [.Stop, .PickFolder, .SystemFolder, .OpenPrivacy]
+    for msg in others {
+        let state = panel()
+        let _ = on_panel(mut state, .Record)
+        let _ = on_panel(mut state, msg)
+        assert !state.recording && state.refused.is_none()
+    }
+    let state = panel()
+    assert on_panel(mut state, .Stop) == .None
+}
+
 test "a key while not recording does nothing" {
     let state = panel()
     assert on_panel(mut state, .Key { key: ui.KeyIn.F { n: 1 }, mods: ui.Mods {} }) == .None

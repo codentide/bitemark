@@ -56,6 +56,13 @@ pub struct Strings {
     pub menu_login: str,
     pub menu_settings: str,
     pub menu_quit: str,
+    /// The alerts of the program that waits in the menu bar.
+    pub capture_failed: str,
+    pub image_failed: str,
+    pub clipboard_empty: str,
+    pub login_failed: str,
+    pub window_failed: str,
+    pub action_failed: str,
 }
 
 pub fn strings(lang: Lang) -> Strings {
@@ -104,6 +111,12 @@ pub fn strings(lang: Lang) -> Strings {
             menu_login: "Launch at login",
             menu_settings: "Settings…",
             menu_quit: "Quit Bitemark",
+            capture_failed: "The screen could not be captured.",
+            image_failed: "That image could not be read.",
+            clipboard_empty: "There is no image on the clipboard.",
+            login_failed: "The login setting could not be changed.",
+            window_failed: "The window could not be opened.",
+            action_failed: "The action could not be completed.",
         },
         .Es => Strings {
             arrow: "Flecha",
@@ -149,6 +162,12 @@ pub fn strings(lang: Lang) -> Strings {
             menu_login: "Abrir al iniciar sesión",
             menu_settings: "Ajustes…",
             menu_quit: "Salir de Bitemark",
+            capture_failed: "No se pudo capturar la pantalla.",
+            image_failed: "No se pudo leer esa imagen.",
+            clipboard_empty: "No hay ninguna imagen en el portapapeles.",
+            login_failed: "No se pudo cambiar el inicio de sesión.",
+            window_failed: "No se pudo abrir la ventana.",
+            action_failed: "No se pudo completar la acción.",
         },
     }
 }

@@ -172,6 +172,17 @@ void bm_bring_forward(void) {
     }
 }
 
+void bm_tell(const uint8_t *message, size_t len) {
+    @autoreleasepool {
+        // Without being the active app the alert could open behind the others.
+        bm_bring_forward();
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = bm_string(message, len) ?: @"";
+        [alert addButtonWithTitle:@"OK"];
+        [alert runModal];
+    }
+}
+
 bool bm_screen_allowed(void) { return CGPreflightScreenCaptureAccess(); }
 
 void bm_ask_for_screen(void) { (void)CGRequestScreenCaptureAccess(); }
