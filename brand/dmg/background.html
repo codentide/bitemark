@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<!-- Source of background.png and background@2x.png, the window of the .dmg. From this folder, in zsh or bash:
+for k in 1 2; do
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
+    --force-device-scale-factor=$k --window-size=660,400 \
+    --screenshot="$PWD/background$([ $k = 2 ] && echo @2x).png" "file://$PWD/background.html"
+done
+Finder draws the icons and their names: 128 pt icons, centers at (170, 190) and (490, 190). -->
+<meta charset="utf-8">
+<style>*{margin:0}body{width:660px;height:400px;background:#0D0D0D;overflow:hidden}svg{display:block}</style>
+<svg id="art" width="660" height="400" viewBox="0 0 660 400" shape-rendering="crispEdges"></svg>
+<script>
+const APP=[170,190],FOLDER=[490,190],NAME_Y=273;
+const GROUND=[13,13,13],DOT=[35,33,30],RED=[220,34,60],GREY='#7F7F7F';
+const mix=(a,b,t)=>`rgb(${a.map((c,i)=>Math.round(c+(b[i]-c)*t))})`;
+const rect=(x,y,w,h,fill)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`;
+const shape=(points,fill)=>`<polygon shape-rendering="auto" fill="${fill}" points="${points}"/>`;
+let out='';
+
+// The ground of the editor: dots of 2 pt every 16 pt. They warm up around the app. Both icons sit on a dot.
+for(let y=-2;y<400;y+=16)for(let x=-6;x<676;x+=16){
+  const heat=.85*Math.max(0,1-Math.hypot(x-APP[0],y-APP[1])/150);
+  out+=rect(x-1,y-1,2,2,mix(DOT,RED,heat));
+}
+
+// Three fangs that light up towards the folder.
+for(const [x,light] of [[262,.45],[302,.72],[342,1]])
+  out+=shape(`${x},169 ${x+24},190.5 ${x+1},211`,mix(GROUND,RED,light));
+
+// The marks of the canvas around the folder: corners and the middle of each side.
+const [l,t,r,b]=[402,102,578,310],ARM=16,cx=(l+r-ARM)/2,cy=(t+b-ARM)/2;
+for(const y of [t,b-1])for(const x of [l,cx,r-ARM])out+=rect(x,y,ARM,1,GREY);
+for(const x of [l,r-1])for(const y of [t,cy,b-ARM])out+=rect(x,y,1,ARM,GREY);
+
+// Ink labels under the names. Finder picks black or white text, and the red is readable with both.
+const label=(cx,w,cut)=>shape(cut.map(([x,y])=>`${cx-w/2+x},${NAME_Y-13+y}`).join(' '),mix(RED,RED,0));
+out+=label(APP[0],128,[[0,2.5],[43.5,.5],[128,1.5],[125.5,25],[78,26],[2,24]]);
+out+=label(FOLDER[0],140,[[2.5,.5],[81,2],[139,0],[140,23.5],[56,25.5],[0,26]]);
+document.getElementById('art').innerHTML=out;
+</script>
