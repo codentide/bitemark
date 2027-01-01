@@ -47,6 +47,15 @@ pub struct Strings {
     pub allowed: str,
     pub missing_permission: str,
     pub open_permissions: str,
+    /// The menu of the menu bar, in its order.
+    pub menu_area: str,
+    pub menu_screen: str,
+    pub menu_delayed: str,
+    pub menu_open_file: str,
+    pub menu_clipboard: str,
+    pub menu_login: str,
+    pub menu_settings: str,
+    pub menu_quit: str,
 }
 
 pub fn strings(lang: Lang) -> Strings {
@@ -87,6 +96,14 @@ pub fn strings(lang: Lang) -> Strings {
             allowed: "allowed",
             missing_permission: "missing permission",
             open_permissions: "Open permissions",
+            menu_area: "Capture area",
+            menu_screen: "Capture screen",
+            menu_delayed: "Capture in 3 seconds",
+            menu_open_file: "Open file…",
+            menu_clipboard: "Open from clipboard",
+            menu_login: "Launch at login",
+            menu_settings: "Settings…",
+            menu_quit: "Quit Bitemark",
         },
         .Es => Strings {
             arrow: "Flecha",
@@ -124,6 +141,14 @@ pub fn strings(lang: Lang) -> Strings {
             allowed: "permitido",
             missing_permission: "falta el permiso",
             open_permissions: "Abrir permisos",
+            menu_area: "Capturar área",
+            menu_screen: "Capturar pantalla",
+            menu_delayed: "Capturar en 3 segundos",
+            menu_open_file: "Abrir archivo…",
+            menu_clipboard: "Abrir del portapapeles",
+            menu_login: "Abrir al iniciar sesión",
+            menu_settings: "Ajustes…",
+            menu_quit: "Salir de Bitemark",
         },
     }
 }

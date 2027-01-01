@@ -59,6 +59,16 @@ priv fn macos_fonts() -> Fonts needs { std.sys.Fs, Exe } fails { Error } {
     fonts_in(font_dir(program_path()?)?)?
 }
 
+/// Whether the file `program` is the one of an app bundle.
+priv fn bundled(program: str) -> bool { folder_of(std.path.normalize(program)).ends_with("/Contents/MacOS") }
+
+priv fn macos_in_bundle() -> bool needs { std.sys.Fs, Exe } {
+    let program = try { program_path()? } catch {
+        Error.Unsupported | Error.Failed { .. } => return false,
+    }
+    bundled(followed(program))
+}
+
 /// What to do once `screencapture` has finished.
 @derive(Copy, Eq) priv enum Verdict { ReadFile, Cancel, Fail }
 

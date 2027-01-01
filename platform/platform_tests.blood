@@ -673,3 +673,10 @@ test "a clipboard that cannot be read is a failure" {
         assert message == "pasteboard busy"
     }
 }
+
+test "only a program inside an app bundle is bundled" {
+    assert bundled("/Applications/Bitemark.app/Contents/MacOS/bitemark")
+    assert bundled("/Applications/Bitemark.app/Contents/MacOS/./bitemark")
+    assert !bundled("/Users/me/code/bitemark/bitemark")
+    assert !bundled("/Applications/Bitemark.app/Contents/Resources/bitemark")
+}

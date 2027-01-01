@@ -71,6 +71,15 @@ pub fn fonts() -> Fonts needs { std.sys.Fs, Exe } fails { Error } {
     }
 }
 
+/// Whether the program runs from inside an app bundle.
+pub fn in_bundle() -> bool needs { std.sys.Fs, Exe } {
+    match std.os.target() {
+        .MacOs => macos_in_bundle(),
+        .Windows => windows_in_bundle(),
+        .Linux | .Wasm => linux_in_bundle(),
+    }
+}
+
 /// Takes a picture of the screen and returns it as PNG bytes.
 pub fn capture(shot: Shot) -> Capture needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error } {
     match std.os.target() {

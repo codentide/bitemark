@@ -1,0 +1,735 @@
+namespace bitemark.app
+
+priv fn shot_source() -> image.Image {
+    image.Image { w: 160, h: 136, pixels: Vec.filled(160 * 136 * 4, 255) }
+}
+
+priv fn new_desk(resident: bool = true) -> Desk needs { std.sys.Fs } {
+    desk(.En, resident, "/config", "/shots", "/home/me")
+}
+
+priv fn add(mut d: Desk) { add_editor(mut d, shot_source(), 1.0) }
+
+priv fn step(mut d: Desk, move msg: AppMsg) {
+    let cmds = ui.Cmds.new<AppMsg>()
+    on_app(mut d, move msg, mut cmds)
+}
+
+priv fn ids(d: Desk) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..d.editors.len() {
+        out.push(d.editors[i].id)
+    }
+    out
+}
+
+/// The code of the shortcut a hotkey is set to, or 0 when it is taken off.
+priv fn code_of_hold(wanted: Option<Shortcut>) -> u32 {
+    if wanted is .Some(shortcut) { return shortcut.code }
+    0
+}
+
+/// Takes the queued jobs and does the ones of the panel, logging what the hotkey was set to.
+/// A shortcut with the code `refused` is not accepted. True when the menu has to change.
+priv fn do_wishes(mut d: Desk, mut log: Vec<u32>, refused: u32 = 0) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.desktop.Host } {
+    let jobs = std.mem.take(mut d.jobs)
+    let renamed = false
+    for job in jobs {
+        let .Wish(wish) = job else { continue }
+        let changed = grant(mut d, wish) { wanted =>
+            log.push(code_of_hold(wanted))
+            code_of_hold(wanted) != refused
+        }
+        if changed { renamed = true }
+    }
+    renamed
+}
+
+const NEXT: Shortcut = Shortcut { code: 26, mods: ui.Mods { ctrl: true, opt: true } }
+
+priv fn record(mut d: Desk) {
+    let _ = open_settings(mut d, true)
+    step(mut d, .Panel(.Record))
+}
+
+priv fn press_next(mut d: Desk) {
+    step(mut d, .Panel(.Key { key: .Char { ch: '7' }, mods: NEXT.mods }))
+}
+
+test "three editors open, and closing the middle one leaves the others" {
+    provide { std.sys.MemFs } {
+        let d = new_desk()
+        assert !wants_dock(d)
+        add(mut d)
+        add(mut d)
+        add(mut d)
+        assert ids(d) == [1, 2, 3]
+        assert d.wake
+        step(mut d, .Closed(.Editor(2)))
+        assert ids(d) == [1, 3]
+        step(mut d, .Closed(.Editor(2)))
+        step(mut d, .Editor { id: 2, msg: .Pick(.Frame) })
+        assert ids(d) == [1, 3]
+        assert d.editors[0].state.tool == .Arrow && d.editors[1].state.tool == .Arrow
+        step(mut d, .Editor { id: 3, msg: .Pick(.Frame) })
+        assert d.editors[0].state.tool == .Arrow && d.editors[1].state.tool == .Frame
+        add(mut d)
+        assert ids(d) == [1, 3, 4]
+        step(mut d, .Closed(.Editor(1)))
+        step(mut d, .Closed(.Editor(3)))
+        assert wants_dock(d)
+        step(mut d, .Closed(.Editor(4)))
+        assert !wants_dock(d)
+    }
+}
+
+test "a late press or choice is dropped, and only one capture waits" {
+    provide { std.sys.MemFs } {
+        let d = new_desk()
+        stop_listening(mut d)
+        assert d.wake
+        step(mut d, .Hotkey)
+        choose(mut d, .Area)
+        assert d.jobs.is_empty()
+        choose(mut d, .Quit)
+        assert d.jobs.len() == 1 && d.jobs[0] == .Quit
+        d.jobs.clear()
+        d.deaf = false
+        step(mut d, .Hotkey)
+        step(mut d, .Hotkey)
+        choose(mut d, .Screen)
+        choose(mut d, .OpenFile)
+        assert d.jobs.len() == 1
+        assert d.jobs[0] == .Capture(.Area)
+        choose(mut d, .Settings)
+        choose(mut d, .Clipboard)
+        assert d.jobs.len() == 3
+        assert d.jobs[1] == .OpenSettings && d.jobs[2] == .Paste
+    }
+}
+
+test "each choice of the menu has its job" {
+    provide { std.sys.MemFs } {
+        let d = new_desk()
+        let choices: [bitemark.platform.Choice; 8] = [.Area, .Screen, .Delayed, .OpenFile, .Clipboard, .Login, .Settings, .Quit]
+        let jobs: [Job; 8] = [.Capture(.Area), .Capture(.Screen), .Capture(.Delayed), .OpenFile, .Paste, .ToggleLogin, .OpenSettings, .Quit]
+        for i in 0..8 {
+            choose(mut d, choices[i])
+            assert d.jobs.len() == 1
+            assert d.jobs[0] == jobs[i]
+            d.jobs.clear()
+        }
+    }
+}
+
+test "the menu, the timer of the system and the focus of Settings give their jobs" {
+    provide { std.sys.MemFs } {
+        let d = new_desk()
+        step(mut d, .Menu)
+        assert d.menu_ready
+        step(mut d, .Changed { win: .Settings, focused: false })
+        assert d.jobs.is_empty()
+        step(mut d, .Changed { win: .Settings, focused: true })
+        step(mut d, .Quit)
+        assert d.jobs.len() == 2
+        assert d.jobs[0] == .AskAllowed && d.jobs[1] == .Quit
+    }
+}
+
+test "Settings opens once, and starts clean each time" {
+    provide { std.sys.MemFs } {
+        let d = new_desk()
+        d.held = true
+        assert open_settings(mut d, false)
+        assert wants_dock(d)
+        assert !d.panel.allowed
+        d.panel.refused = .Some(.NotRegistered)
+        assert !open_settings(mut d, true)
+        assert d.panel.allowed
+        assert d.panel.refused == .Some(.NotRegistered)
+        step(mut d, .Closed(.Settings))
+        assert !d.settings_open && !wants_dock(d)
+        assert open_settings(mut d, true)
+        assert d.panel.refused == .None
+    }
+}
+
+test "closing Settings while it records sets the hotkey again" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk()
+        let log: Vec<u32> = []
+        record(mut d)
+        assert !do_wishes(mut d, mut log)
+        assert d.panel.recording
+        assert log == [0u32]
+        step(mut d, .Closed(.Settings))
+        assert !d.panel.recording && !d.settings_ready
+        assert !do_wishes(mut d, mut log)
+        assert log == [0u32, FIRST.code]
+    }
+}
+
+test "cancelling the recording sets the hotkey again" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk()
+        let log: Vec<u32> = []
+        record(mut d)
+        let _ = do_wishes(mut d, mut log)
+        step(mut d, .Panel(.Record))
+        let _ = do_wishes(mut d, mut log)
+        assert log == [0u32, FIRST.code]
+    }
+}
+
+test "an accepted shortcut is set, stored and shown in the menu" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk()
+        let log: Vec<u32> = []
+        record(mut d)
+        // Its own turn, as in the program.
+        let _ = do_wishes(mut d, mut log)
+        press_next(mut d)
+        assert d.panel.settings.shortcut == FIRST
+        assert do_wishes(mut d, mut log)
+        assert log == [0u32, NEXT.code]
+        assert d.panel.settings.shortcut == NEXT
+        assert !d.panel.recording && d.panel.refused == .None
+        assert load("/config").shortcut == NEXT
+    }
+}
+
+test "a refused shortcut puts the old one back and keeps recording" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk()
+        let log: Vec<u32> = []
+        record(mut d)
+        // Its own turn, as in the program.
+        let _ = do_wishes(mut d, mut log)
+        press_next(mut d)
+        assert !do_wishes(mut d, mut log, NEXT.code)
+        assert log == [0u32, NEXT.code, FIRST.code]
+        assert d.panel.settings.shortcut == FIRST
+        assert d.panel.recording
+        assert d.panel.refused == .Some(.NotRegistered)
+        assert !std.sys.Fs.exists("/config/settings")?
+    }
+}
+
+test "a shortcut that cannot be stored holds for the session" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        // A file where the folder goes.
+        std.sys.Fs.write("/config", [1u8])?
+        let d = new_desk()
+        let log: Vec<u32> = []
+        record(mut d)
+        press_next(mut d)
+        assert do_wishes(mut d, mut log)
+        assert d.panel.settings.shortcut == NEXT
+        assert d.panel.refused == .Some(.NotStored)
+    }
+}
+
+test "without the menu bar no hotkey is ever set" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk(false)
+        let log: Vec<u32> = []
+        record(mut d)
+        press_next(mut d)
+        assert do_wishes(mut d, mut log)
+        step(mut d, .Closed(.Settings))
+        let _ = do_wishes(mut d, mut log)
+        assert log.is_empty()
+        assert d.panel.settings.shortcut == NEXT
+    }
+}
+
+test "the folder of the settings reaches the open editors and the new ones" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk()
+        let log: Vec<u32> = []
+        add(mut d)
+        assert d.editors[0].state.folder == "/shots"
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/pictures"]))
+        step(mut d, .Panel(.PickFolder))
+        assert !do_wishes(mut d, mut log)
+        let asked = ui.desktop.MemoryDesktopCtrl.open_calls()
+        assert asked.len() == 1
+        assert asked[0].can_choose_directories && !asked[0].can_choose_files
+        assert d.editors[0].state.folder == "/pictures"
+        assert load("/config").folder == "/pictures"
+        add(mut d)
+        assert d.editors[1].state.folder == "/pictures"
+        // The dialog is cancelled.
+        step(mut d, .Panel(.PickFolder))
+        let _ = do_wishes(mut d, mut log)
+        assert d.panel.settings.folder == "/pictures"
+        step(mut d, .Panel(.SystemFolder))
+        let _ = do_wishes(mut d, mut log)
+        assert d.panel.settings.folder == ""
+        assert d.editors[0].state.folder == "/shots" && d.editors[1].state.folder == "/shots"
+        assert load("/config").folder == ""
+        assert log.is_empty()
+    }
+}
+
+/// Keeps the name of the program that was run in `/ran`.
+priv layer Ran(): std.sys.Process needs { std.sys.Process, std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        std.sys.Fs.write("/ran", std.bytes.of_str(cmd.program))?
+        std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+    }
+    ..
+}
+
+test "the privacy button asks the system for its settings" {
+    provide { std.sys.MemFs, std.sys.Process.Test, Ran(), std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk()
+        let log: Vec<u32> = []
+        step(mut d, .Panel(.OpenPrivacy))
+        assert !do_wishes(mut d, mut log)
+        assert std.sys.Fs.exists("/ran")?
+        assert log.is_empty()
+    }
+}
+
+test "an image comes from a chosen file or from the clipboard" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let png = bitemark.core.export_png(shot_source(), bitemark.core.Document {}, [])?
+        std.sys.Fs.write("/shot.png", png)?
+        std.sys.Fs.write("/broken.png", [1u8, 2u8])?
+        assert chosen_image().is_none()
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/broken.png"]))
+        assert chosen_image().is_none()
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/shot.png"]))
+        let .Some(chosen) = chosen_image() else { assert false; return }
+        assert chosen.w == 160 && chosen.h == 136
+        assert ui.desktop.MemoryDesktopCtrl.open_calls()[2].allowed_extensions == ["png"]
+        assert pasted_image().is_none()
+        ui.desktop.MemoryDesktopCtrl.set_clipboard_png(.Some(move png))
+        let .Some(pasted) = pasted_image() else { assert false; return }
+        assert pasted.w == 160 && pasted.h == 136
+    }
+}
+
+test "the timer ages only the editors with a status" {
+    provide { std.sys.MemFs } {
+        let d = new_desk()
+        add(mut d)
+        add(mut d)
+        assert !telling(d)
+        notify(mut d.editors[1].state, .Copied)
+        assert telling(d)
+        step(mut d, .Tick)
+        assert d.editors[0].state.age == 0 && d.editors[1].state.age == 1
+        assert d.redraw
+    }
+}
+
+test "each new editor opens right and down from the one before, and starts over after eight" {
+    let area = ui.Rect { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 }
+    let size = ui.Size { w: 840.0, h: 532.0 }
+    // With y upwards, down is less.
+    assert cascade(area, false, size, 0) == ui.app.Point { x: 300.0, y: 184.0 }
+    assert cascade(area, false, size, 1) == ui.app.Point { x: 324.0, y: 160.0 }
+    assert cascade(area, false, size, 7) == ui.app.Point { x: 468.0, y: 16.0 }
+    assert cascade(area, false, size, 8) == cascade(area, false, size, 0)
+    assert cascade(area, true, size, 1) == ui.app.Point { x: 324.0, y: 208.0 }
+}
+
+test "a step that does not fit leaves its axis at the last one that does" {
+    let area = ui.Rect { x: 10.0, y: 70.0, w: 1440.0, h: 900.0 }
+    // Room for five steps to the right and two down.
+    let size = ui.Size { w: 1180.0, h: 780.0 }
+    assert cascade(area, true, size, 2) == ui.app.Point { x: 188.0, y: 178.0 }
+    assert cascade(area, true, size, 7) == ui.app.Point { x: 260.0, y: 178.0 }
+    assert cascade(area, false, size, 7) == ui.app.Point { x: 260.0, y: 82.0 }
+    for n in 0..8 {
+        let at = cascade(area, false, size, n)
+        assert at.x >= area.x && at.x + size.w <= area.x + area.w
+        assert at.y >= area.y && at.y + size.h <= area.y + area.h
+    }
+}
+
+test "an editor larger than the area keeps its top left corner inside" {
+    let area = ui.Rect { x: 10.0, y: 70.0, w: 1440.0, h: 900.0 }
+    let size = ui.Size { w: 1600.0, h: 1000.0 }
+    for n in 0..8 {
+        assert cascade(area, true, size, n) == ui.app.Point { x: 10.0, y: 70.0 }
+        // With y upwards the origin is the bottom left corner: the top is a height above it.
+        let up = cascade(area, false, size, n)
+        assert up.x == area.x && up.y + size.h == area.y + area.h
+    }
+}
+
+test "the smallest size of an editor is never above its window" {
+    let state = State {}
+    fit(mut state, 1100, 619, 2.0)
+    // On a screen with half the density the capture doubles, in the same window.
+    let open = state.win
+    fit(mut state, 1100, 619, 1.0)
+    resize_window(mut state, open)
+    let spec = editor_spec(state, 1, ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, false)
+    let .Standard { min, initial_origin, .. } = spec.kind else { assert false; return }
+    assert initial_origin == .None
+    let .Some(least) = min else { assert false; return }
+    assert least.w <= open.w && least.h <= open.h
+}
+
+priv fn app_step(mut d: Desk, move msg: AppMsg, move cmds: ui.Cmds<AppMsg>) -> ui.Cmds<AppMsg> {
+    on_app(mut d, move msg, mut cmds)
+    cmds
+}
+
+priv fn first_editor(d: Desk, mut v: ui.View<AppMsg>) { draw_window(.Editor(1), d, mut v) }
+
+priv fn anchor(d: Desk, mut v: ui.View<AppMsg>) { draw_window(.Anchor, d, mut v) }
+
+priv fn settings_screen(d: Desk, mut v: ui.View<AppMsg>) { draw_window(.Settings, d, mut v) }
+
+priv fn app_scene(wide: f32, high: f32) -> ui.Scene<AppMsg> {
+    let w = ui.Scene.open<AppMsg>(1024u64, wide, high)
+    w.prefer(.Instant)
+    w
+}
+
+priv fn shown_editor(mut w: ui.Scene<AppMsg>, d: Desk) {
+    let text = ui.OutlineText {}
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(d, mut sh, text, first_editor)
+}
+
+priv fn to_editor(mut w: ui.Scene<AppMsg>, mut d: Desk, ev: ui.Input) {
+    w.input_with(mut d, ev, first_editor, app_step)
+    shown_editor(mut w, d)
+}
+
+test "inside its scope a text still gets the focus, and takes what is typed" {
+    provide { std.sys.Host } {
+        let d = new_desk()
+        add(mut d)
+        let fonts = bitemark.platform.fonts_in("assets/fonts")?
+        d.editors[0].state.font = bitemark.platform.Font { path: fonts.bold.path.clone(), bytes: fonts.bold.bytes.clone() }
+        d.editors[0].state.tool = .Text
+        let w = app_scene(840.0, 532.0)
+        shown_editor(mut w, d)
+        to_editor(mut w, mut d, .Down { x: 420.0, y: 260.0 })
+        to_editor(mut w, mut d, .Up { x: 420.0, y: 260.0 })
+        shown_editor(mut w, d)
+        assert d.editors[0].state.typing.is_some()
+        assert w.focused() == draft_path(editor_root())
+        to_editor(mut w, mut d, .Commit { text: "hi" })
+        to_editor(mut w, mut d, .Key { key: .Enter })
+        assert d.editors[0].state.typing.is_none()
+        assert d.editors[0].state.doc.annotations.len() == 1
+        let .Text { text: written, .. } = d.editors[0].state.doc.annotations[0] else { assert false; return }
+        assert written == "hi"
+        to_editor(mut w, mut d, .Key { key: .Char { ch: ',' }, mods: ui.Mods { cmd: true } })
+        assert d.jobs.len() == 1
+        assert d.jobs[0] == .OpenSettings
+    }
+}
+
+test "the hidden window takes the hotkey" {
+    provide { std.sys.Host } {
+        let d = new_desk()
+        let w = app_scene(200.0, 100.0)
+        let text = ui.OutlineText {}
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(d, mut sh, text, anchor)
+        w.input_with(mut d, .Key { key: .Hotkey { id: HOTKEY } }, anchor, app_step)
+        assert d.jobs.len() == 1
+        assert d.jobs[0] == .Capture(.Area)
+    }
+}
+
+test "the Settings screen records a shortcut through its window" {
+    provide { std.sys.Host } {
+        let d = new_desk()
+        let _ = open_settings(mut d, true)
+        let high = settings_height(d.panel)
+        let w = app_scene(PANEL_W, high)
+        let text = ui.OutlineText {}
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(d, mut sh, text, settings_screen)
+        let path = ui.key("window").child("settings").child("root").child("shortcut").child("main").child("change")
+        let .Some(r) = w.rect_of(path) else { assert false; return }
+        let x = r.x + r.w / 2.0
+        let y = r.y + r.h / 2.0
+        w.input_with(mut d, .Down { x: x, y: y }, settings_screen, app_step)
+        w.input_with(mut d, .Up { x: x, y: y }, settings_screen, app_step)
+        let _ = w.step_with(d, mut sh, text, settings_screen)
+        assert d.panel.recording
+        w.input_with(mut d, .Key { key: .Char { ch: '7' }, mods: NEXT.mods }, settings_screen, app_step)
+        assert d.jobs.len() == 2
+        assert d.jobs[0] == .Wish(.Listen) && d.jobs[1] == .Wish(.Use(NEXT))
+        d.panel.allowed = false
+        assert settings_height(d.panel) == high
+        assert panel_height(d.panel) == high
+    }
+}
+
+test "a hotkey that is not set is told each time Settings opens, and after a cancel" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory } {
+        let d = new_desk()
+        let log: Vec<u32> = []
+        assert open_settings(mut d, true)
+        assert d.panel.refused == .Some(.NotRegistered)
+        step(mut d, .Closed(.Settings))
+        let _ = do_wishes(mut d, mut log, FIRST.code)
+        assert !d.held
+        assert open_settings(mut d, true)
+        assert d.panel.refused == .Some(.NotRegistered)
+        step(mut d, .Panel(.Record))
+        let _ = do_wishes(mut d, mut log, FIRST.code)
+        step(mut d, .Panel(.Record))
+        let _ = do_wishes(mut d, mut log, FIRST.code)
+        assert d.panel.refused == .Some(.NotRegistered)
+        // A folder that is stored does not hide it.
+        step(mut d, .Panel(.SystemFolder))
+        let _ = do_wishes(mut d, mut log, FIRST.code)
+        assert d.panel.refused == .Some(.NotRegistered)
+        step(mut d, .Panel(.Record))
+        let _ = do_wishes(mut d, mut log)
+        step(mut d, .Panel(.Record))
+        let _ = do_wishes(mut d, mut log)
+        assert d.held
+        assert d.panel.refused == .None
+    }
+}
+
+test "an editor whose window could not be opened is dropped" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        let d = new_desk(false)
+        add(mut d)
+        add(mut d)
+        drop_unopened(mut d) { win => win == .Editor(1) }
+        assert ids(d) == [2]
+        drop_unopened(mut d) { win => win == .Editor(2) }
+        assert d.editors.is_empty()
+    }
+}
+
+/// Answers for the system. The choices that wait in the menu are the bytes of `/menu`: 1 for
+/// Settings and 2 to quit.
+priv layer FakeSystem(): System needs { std.sys.Fs } {
+    fn screen_allowed() -> bool { true }
+    fn ask_for_screen() {}
+    fn bring_forward() {}
+    fn login_on() -> bool { false }
+    fn set_login(on: bool) fails { bitemark.platform.Error } {}
+    fn menu_open(text: bitemark.platform.MenuText) -> i32 fails { bitemark.platform.Error } { -1 }
+    fn menu_next(fd: i32) -> Option<bitemark.platform.Choice> {
+        let waiting = std.sys.Fs.read("/menu") catch { std.sys.IoError { .. } => return .None }
+        if waiting.is_empty() { return .None }
+        std.sys.Fs.write("/menu", waiting.slice(1, waiting.len())) catch { std.sys.IoError { .. } => return .None }
+        if waiting[0] == 1 { .Some(.Settings) } else { .Some(.Quit) }
+    }
+    fn menu_update(shortcut: str, login: bool) {}
+}
+
+/// Stands in for the program that takes captures: it writes `/png` to the file it is given.
+priv layer FakeShots(): std.sys.Process needs { std.sys.Process, std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        std.sys.Fs.write(cmd.args[cmd.args.len() - 1], std.sys.Fs.read("/png")?)?
+        std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+    }
+    ..
+}
+
+/// What a capture and a save need on the disk.
+priv fn prepare() needs { std.sys.Fs } fails { std.sys.IoError, image.Error, svg.Error, bitemark.core.TextError } {
+    std.sys.Fs.make_dir_all("/tmp")?
+    std.sys.Fs.make_dir_all("/shots")?
+    let png = bitemark.core.export_png(shot_source(), bitemark.core.Document {}, [])?
+    std.sys.Fs.write("/png", png)?
+}
+
+priv fn click_menu(choice: u8) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("/menu", [choice])?
+}
+
+priv fn headless(scale: ui.BackingScale = ui.BackingScale.Retina2x) -> ui.app.Runner<Win, AppMsg> {
+    let runner = ui.app.Runner.open_headless<Win, AppMsg>(scale)
+    runner.set_idle_wait_ms(0)
+    runner.set_quit_policy(.Explicit)
+    runner
+}
+
+/// `count` turns of the program, none of which ends it.
+priv fn spin(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, count: u64, fonts: bitemark.platform.Fonts = bitemark.platform.Fonts {}) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, ui.WindowHost, System } fails { bitemark.platform.Error } {
+    for _ in 0..count {
+        assert one_turn(mut d, mut runner, fonts)?
+    }
+}
+
+/// A resident program that has already started.
+priv fn running_desk() -> Desk needs { std.sys.Fs } {
+    let d = new_desk()
+    d.started = true
+    d
+}
+
+test "a capture, and then another one" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = running_desk()
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)?
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 1)?
+        assert ids(d) == [1]
+        assert d.deaf
+        // Pressed while the first one ran.
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 1)?
+        assert !d.deaf
+        assert ids(d) == [1]
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 2)?
+        assert ids(d) == [1, 2]
+        assert runner.is_open(Win.Editor(1)) && runner.is_open(Win.Editor(2))
+        assert d.editors[0].ready && d.editors[1].ready
+    }
+}
+
+test "the menu answers after a capture, and a late choice to quit ends the program" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = running_desk()
+        let runner = headless()
+        defer runner.close()
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 1)?
+        // Chosen while the capture ran.
+        click_menu(1)?
+        step(mut d, .Menu)
+        spin(mut d, mut runner, 1)?
+        assert !d.settings_open
+        click_menu(1)?
+        step(mut d, .Menu)
+        spin(mut d, mut runner, 1)?
+        assert d.settings_open
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 1)?
+        click_menu(2)?
+        spin(mut d, mut runner, 1)?
+        assert !one_turn(mut d, mut runner, bitemark.platform.Fonts {})?
+    }
+}
+
+test "a save writes its file, also when the editor is closed right after it" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = running_desk()
+        let runner = headless()
+        defer runner.close()
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 2)?
+        step(mut d, .Editor { id: 1, msg: .Save })
+        spin(mut d, mut runner, 1)?
+        assert std.sys.Fs.exists("/shots/Bitemark 1970-01-01 00.00.00.png")?
+        step(mut d, .Editor { id: 1, msg: .Save })
+        step(mut d, .Closed(.Editor(1)))
+        assert ids(d) == [1]
+        spin(mut d, mut runner, 1)?
+        assert d.editors.is_empty()
+        assert std.sys.Fs.exists("/shots/Bitemark 1970-01-01 00.00.00 2.png")?
+    }
+}
+
+test "an editor whose file cannot be saved when it closes stays open and says so" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = running_desk()
+        let runner = headless()
+        defer runner.close()
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 2)?
+        d.editors[0].state.folder = "/missing"
+        step(mut d, .Editor { id: 1, msg: .Save })
+        step(mut d, .Closed(.Editor(1)))
+        spin(mut d, mut runner, 2)?
+        assert ids(d) == [1]
+        assert d.closing.is_empty()
+        assert d.editors[0].state.status == .SaveFailed
+        assert runner.is_open(Win.Editor(1))
+        // Closed again, with nothing to do, it goes.
+        step(mut d, .Closed(.Editor(1)))
+        assert d.editors.is_empty()
+    }
+}
+
+test "a second Settings registers its fonts again" {
+    let fonts = provide { std.sys.Host } { bitemark.platform.fonts_in("assets/fonts")? }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        let d = running_desk()
+        let runner = headless()
+        defer runner.close()
+        step(mut d, .OpenSettings)
+        spin(mut d, mut runner, 2, fonts)?
+        assert d.settings_ready
+        assert d.panel.faces.bold == ui.FACE_USER && d.panel.faces.regular == ui.FACE_USER + 1u8
+        step(mut d, .Closed(.Settings))
+        spin(mut d, mut runner, 1, fonts)?
+        assert !runner.is_open(Win.Settings)
+        // The faces of the window that is gone are not those of the next one.
+        assert d.panel.faces.bold == ui.FACE_BOLD && d.panel.faces.regular == 0u8
+        step(mut d, .OpenSettings)
+        spin(mut d, mut runner, 2, fonts)?
+        assert d.settings_ready
+        assert d.panel.faces.bold == ui.FACE_USER && d.panel.faces.regular == ui.FACE_USER + 1u8
+    }
+}
+
+test "the density of the screen of the hidden window reaches the scale of the capture" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = running_desk()
+        let runner = headless(ui.BackingScale.Scale1x)
+        defer runner.close()
+        spin(mut d, mut runner, 1)?
+        step(mut d, .Hotkey)
+        spin(mut d, mut runner, 2)?
+        assert d.editors[0].state.density == 1.0
+        assert d.editors[0].state.scale == 1.0
+    }
+}
+
+test "the program starts with its hotkey held and its Dock icon set off, and it follows Settings" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        assert d.docked == .None
+        spin(mut d, mut runner, 1)?
+        assert d.started && d.held
+        assert !d.settings_open
+        // Set in the first turn, also to leave it off.
+        assert d.docked == .Some(false)
+        step(mut d, .OpenSettings)
+        spin(mut d, mut runner, 2)?
+        assert d.docked == .Some(true)
+        assert d.panel.refused == .None
+        step(mut d, .Closed(.Settings))
+        spin(mut d, mut runner, 1)?
+        assert d.docked == .Some(false)
+    }
+}
+
+test "with one image the hidden window goes once the editor is open, and the program ends with it" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        let d = new_desk(false)
+        d.given = .Some(shot_source())
+        let runner = headless()
+        defer runner.close()
+        spin(mut d, mut runner, 1)?
+        assert runner.is_open(Win.Anchor)
+        assert d.docked == .Some(true)
+        spin(mut d, mut runner, 3)?
+        assert runner.is_open(Win.Editor(1))
+        assert !runner.is_open(Win.Anchor)
+        step(mut d, .Closed(.Editor(1)))
+        assert !one_turn(mut d, mut runner, bitemark.platform.Fonts {})?
+    }
+}

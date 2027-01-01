@@ -1,0 +1,798 @@
+namespace bitemark.app
+
+/// The one global hotkey of the program.
+const HOTKEY: u32 = 1
+/// How far each new editor opens from the one before, and how many do so before it starts over.
+const CASCADE: f32 = 24.0
+const CASCADE_STEPS: u64 = 8
+
+/// `Anchor` is never visible: it owns the hotkey and the Dock icon.
+@derive(Copy, Eq) pub enum Win { Anchor, Editor(u64), Settings }
+
+pub struct Editor { pub id: u64, pub source: image.Image, pub state: State, pub ready: bool = false }
+
+@derive(Eq) pub enum AppMsg {
+    Editor { id: u64, msg: Msg },
+    Panel(PanelMsg),
+    Menu,
+    Hotkey,
+    Closed(Win),
+    Changed { win: Win, focused: bool },
+    OpenSettings,
+    Quit,
+    Tick,
+}
+
+/// `Resident` waits in the menu bar. `Once` edits one image and ends with its window.
+pub enum Start { Resident, Once(image.Image) }
+
+/// What a message asks of the system. The run loop does it, since `on_app` cannot.
+@derive(Copy, Eq) priv enum Job {
+    Capture(bitemark.platform.Shot),
+    OpenFile,
+    Paste,
+    ToggleLogin,
+    OpenSettings,
+    AskAllowed,
+    Wish(Wish),
+    Quit,
+}
+
+/// What the run loop asks of the system through the native code, so that tests can answer for it.
+priv service System {
+    fn screen_allowed() -> bool;
+    fn ask_for_screen();
+    fn bring_forward();
+    fn login_on() -> bool;
+    fn set_login(on: bool) fails { bitemark.platform.Error };
+    fn menu_open(text: bitemark.platform.MenuText) -> i32 fails { bitemark.platform.Error };
+    fn menu_next(fd: i32) -> Option<bitemark.platform.Choice>;
+    fn menu_update(shortcut: str, login: bool);
+}
+
+priv layer NativeSystem(): System needs { bitemark.platform.Native } {
+    fn screen_allowed() -> bool { bitemark.platform.screen_allowed() }
+    fn ask_for_screen() { bitemark.platform.ask_for_screen() }
+    fn bring_forward() { bitemark.platform.bring_forward() }
+    fn login_on() -> bool { bitemark.platform.login_on() }
+    fn set_login(on: bool) fails { bitemark.platform.Error } { bitemark.platform.set_login(on)? }
+    fn menu_open(text: bitemark.platform.MenuText) -> i32 fails { bitemark.platform.Error } { bitemark.platform.menu_open(text)? }
+    fn menu_next(fd: i32) -> Option<bitemark.platform.Choice> { bitemark.platform.menu_next(fd) }
+    fn menu_update(shortcut: str, login: bool) { bitemark.platform.menu_update(shortcut, login) }
+}
+
+/// Which editors and screens are open, and what is still to be done for them.
+priv struct Desk {
+    /// The Settings screen, which also holds the settings.
+    panel: Panel,
+    /// The folder of the settings file.
+    config: str,
+    resident: bool,
+    editors: Vec<Editor> = [],
+    next_id: u64 = 1,
+    settings_open: bool = false,
+    settings_ready: bool = false,
+    jobs: Vec<Job> = [],
+    /// The image of `Once`, until its editor opens.
+    given: Option<image.Image> = .None,
+    started: bool = false,
+    /// Whether the Dock icon was last set on or off. None before the first time.
+    docked: Option<bool> = .None,
+    /// Whether the global hotkey is set.
+    held: bool = false,
+    /// The editors that were closed with a request still to be done.
+    closing: Vec<u64> = [],
+    menu_fd: i32 = -1,
+    menu_ready: bool = false,
+    /// Set after a capture or a file dialog, until one turn has delivered what was pressed meanwhile.
+    deaf: bool = false,
+    /// The part of the screen that a new editor opens in. Empty when unknown.
+    area: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+    /// Whether y grows downwards in `area`.
+    top_left: bool = false,
+    /// Something changed outside the window that shows it.
+    redraw: bool = false,
+    /// A window is to be opened, so the next turn must not wait for an event.
+    wake: bool = false,
+}
+
+priv fn desk(lang: Lang, resident: bool, config: str, system_folder: str, home: str) -> Desk needs { std.sys.Fs } {
+    let panel = Panel {
+        settings: load(config),
+        system_folder: system_folder.clone(),
+        home: home.clone(),
+        allowed: true,
+        faces: Faces {},
+        lang: lang,
+    }
+    Desk { panel: move panel, config: config.clone(), resident: resident }
+}
+
+/// Where the editors save.
+priv fn save_folder(d: Desk) -> str {
+    if d.panel.settings.folder.is_empty() { d.panel.system_folder.clone() } else { d.panel.settings.folder.clone() }
+}
+
+/// Gives the open editors the folder of the settings.
+priv fn follow(mut d: Desk) {
+    let folder = save_folder(d)
+    for i in 0..d.editors.len() {
+        d.editors[i].state.folder = folder.clone()
+    }
+}
+
+priv fn add_editor(mut d: Desk, move source: image.Image, density: f32) {
+    let state = State { lang: d.panel.lang, folder: save_folder(d) }
+    fit(mut state, source.w, source.h, density)
+    let id = d.next_id
+    d.next_id += 1
+    d.editors.push(Editor { id: id, source: move source, state: move state })
+    d.wake = true
+}
+
+priv fn find(d: Desk, id: u64) -> Option<u64> {
+    for i in 0..d.editors.len() {
+        if d.editors[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether the job stops the program until the user is done.
+priv fn blocks(job: Job) -> bool {
+    match job {
+        .Capture(_) | .OpenFile | .Wish(.PickFolder) => true,
+        .Paste | .ToggleLogin | .OpenSettings | .AskAllowed | .Wish(_) | .Quit => false,
+    }
+}
+
+/// Queues a job. Only one that blocks can wait at a time.
+priv fn ask(mut d: Desk, job: Job) {
+    if blocks(job) {
+        for i in 0..d.jobs.len() {
+            if blocks(d.jobs[i]) { return }
+        }
+    }
+    d.jobs.push(job)
+}
+
+/// A choice of the menu. A late one is dropped, unless it is to quit.
+priv fn choose(mut d: Desk, choice: bitemark.platform.Choice) {
+    if d.deaf && choice != .Quit { return }
+    let job: Job = match choice {
+        .Area => .Capture(.Area),
+        .Screen => .Capture(.Screen),
+        .Delayed => .Capture(.Delayed),
+        .OpenFile => .OpenFile,
+        .Clipboard => .Paste,
+        .Login => .ToggleLogin,
+        .Settings => .OpenSettings,
+        .Quit => .Quit,
+    }
+    ask(mut d, job)
+}
+
+/// Settings says that the hotkey is not set, whenever it is not.
+priv fn tell_hotkey(mut d: Desk) {
+    if d.resident && !d.held {
+        d.panel.refused = .Some(.NotRegistered)
+    } else if d.panel.refused == .Some(.NotRegistered) {
+        d.panel.refused = .None
+    }
+}
+
+/// True when Settings was not open and now has to be.
+priv fn open_settings(mut d: Desk, allowed: bool) -> bool {
+    d.panel.allowed = allowed
+    if d.settings_open { return false }
+    d.settings_open = true
+    d.panel.recording = false
+    d.panel.refused = .None
+    tell_hotkey(mut d)
+    d.wake = true
+    true
+}
+
+priv fn remove_editor(mut d: Desk, i: u64) {
+    let _ = d.editors.remove(i) catch { NotFound => return }
+}
+
+/// Closes the editors whose request is done. One whose file could not be saved stays, and says so.
+priv fn finish_closing(mut d: Desk) {
+    let closing = std.mem.take(mut d.closing)
+    for id in closing {
+        let .Some(i) = find(d, id) else { continue }
+        if d.editors[i].state.request != .None {
+            d.closing.push(id)
+        } else if d.editors[i].state.status != .SaveFailed {
+            remove_editor(mut d, i)
+        }
+    }
+}
+
+/// Drops the editors whose window could not be opened.
+priv fn drop_unopened(mut d: Desk, unopened: |Win| -> bool) needs { std.sys.Stdio } {
+    let i: u64 = 0
+    while i < d.editors.len() {
+        if unopened(Win.Editor(d.editors[i].id)) {
+            complain("a window could not be opened")
+            remove_editor(mut d, i)
+        } else {
+            i += 1
+        }
+    }
+}
+
+priv fn close_window(mut d: Desk, win: Win) {
+    match win {
+        .Anchor => {}
+        .Editor(id) => {
+            let .Some(i) = find(d, id) else { return }
+            if d.editors[i].state.request == .None {
+                remove_editor(mut d, i)
+            } else {
+                // The loop does the request first.
+                d.closing.push(id)
+            }
+        }
+        .Settings => {
+            d.settings_open = false
+            d.settings_ready = false
+            // The next window has no faces registered yet.
+            d.panel.faces = Faces {}
+            d.panel.recording = false
+            d.panel.refused = .None
+            // It may have been recording, with the hotkey off.
+            ask(mut d, .Wish(.Listen))
+        }
+    }
+}
+
+/// The root of `draw` inside the scope that `draw_editor` opens.
+priv fn editor_root() -> ui.Id { ui.key("editor").child("root") }
+
+/// Gives a message to its editor, and passes on what the editor asks for.
+priv fn edit(mut d: Desk, id: u64, move msg: Msg, mut cmds: ui.Cmds<AppMsg>) {
+    let .Some(i) = find(d, id) else { return }
+    let inner = ui.Cmds.new<Msg>()
+    on(mut d.editors[i].state, move msg, mut inner)
+    inner.drain { move effect =>
+        match move effect {
+            .Send { msg: next } => cmds.send(AppMsg.Editor { id: id, msg: move next }),
+            .Focus { key } => {
+                // The text field is the only thing the editor focuses.
+                assert key == draft_path(ui.key("root"))
+                cmds.focus(draft_path(editor_root()))
+            }
+            // A new effect of the editor must not be lost in silence.
+            .After { .. } | .Animate { .. } | .Quit | .Fullscreen | .Authority { .. } => assert false,
+        }
+    }
+}
+
+priv fn tick(mut d: Desk, mut cmds: ui.Cmds<AppMsg>) {
+    for i in 0..d.editors.len() {
+        if d.editors[i].state.status != .None {
+            let id = d.editors[i].id
+            edit(mut d, id, .Tick, mut cmds)
+        }
+    }
+    d.redraw = true
+}
+
+priv fn on_app(mut d: Desk, move msg: AppMsg, mut cmds: ui.Cmds<AppMsg>) {
+    match move msg {
+        AppMsg.Editor { id, msg: inner } => edit(mut d, id, move inner, mut cmds),
+        AppMsg.Panel(inner) => {
+            let wish = on_panel(mut d.panel, inner)
+            if wish != .None { ask(mut d, .Wish(wish)) }
+        }
+        AppMsg.Menu => d.menu_ready = true,
+        AppMsg.Hotkey => {
+            if !d.deaf { ask(mut d, .Capture(.Area)) }
+        }
+        AppMsg.Closed(win) => close_window(mut d, win),
+        AppMsg.Changed { win, focused } => {
+            if win == .Settings && focused { ask(mut d, .AskAllowed) }
+        }
+        AppMsg.OpenSettings => ask(mut d, .OpenSettings),
+        AppMsg.Quit => ask(mut d, .Quit),
+        AppMsg.Tick => tick(mut d, mut cmds),
+    }
+}
+
+priv fn complain(what: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("Bitemark: $what") }
+
+/// Stores the settings. When that fails they still hold until the program ends.
+priv fn keep(mut d: Desk) needs { std.sys.Fs } {
+    let stored = try {
+        store(d.config, d.panel.settings)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !stored {
+        d.panel.refused = .Some(.NotStored)
+    } else if d.panel.refused == .Some(.NotStored) {
+        d.panel.refused = .None
+        tell_hotkey(mut d)
+    }
+}
+
+priv fn save_in(mut d: Desk, move folder: str) needs { std.sys.Fs } {
+    d.panel.settings.folder = move folder
+    keep(mut d)
+    follow(mut d)
+}
+
+/// The path chosen in a file dialog, if any.
+priv fn picked(opts: ui.desktop.OpenFileOptions) -> Option<str> needs { ui.desktop.Host, std.sys.Stdio } {
+    let chosen = try { ui.desktop.open_files(opts)? } catch {
+        ui.desktop.Error.Unsupported
+            | ui.desktop.Error.InvalidUrl { .. }
+            | ui.desktop.Error.InvalidInput { .. }
+            | ui.desktop.Error.Failed { .. } => {
+            complain("the file dialog could not be shown")
+            return .None
+        }
+    }
+    let .Some(paths) = chosen else { return .None }
+    if paths.is_empty() { return .None }
+    .Some(paths[0].clone())
+}
+
+/// Does what the panel asks for. `hold` sets the global hotkey, or takes it off for none, and
+/// says whether it was set. True when the menu has a new shortcut to show.
+priv fn grant(mut d: Desk, wish: Wish, hold: |Option<Shortcut>| -> bool) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.desktop.Host } {
+    match wish {
+        .None => {}
+        .Listen => {
+            // Off while it records, so that its keys reach the panel.
+            if d.resident {
+                if d.panel.recording && d.settings_open {
+                    let _ = hold(.None)
+                    d.held = false
+                } else {
+                    d.held = hold(.Some(d.panel.settings.shortcut))
+                    tell_hotkey(mut d)
+                }
+            }
+        }
+        .Use(next) => {
+            if d.resident {
+                d.held = hold(.Some(next))
+                if !d.held {
+                    d.held = hold(.Some(d.panel.settings.shortcut))
+                    d.panel.recording = true
+                    d.panel.refused = .Some(.NotRegistered)
+                    return false
+                }
+            }
+            d.panel.settings.shortcut = next
+            keep(mut d)
+            return true
+        }
+        .PickFolder => {
+            let folders = ui.desktop.OpenFileOptions { can_choose_files: false, can_choose_directories: true }
+            if picked(folders) is .Some(chosen) { save_in(mut d, chosen.clone()) }
+        }
+        .SystemFolder => save_in(mut d, ""),
+        .OpenPrivacy => {
+            try { bitemark.platform.open_screen_privacy()? } catch {
+                bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => complain("the system settings could not be opened"),
+            }
+        }
+    }
+    false
+}
+
+priv fn decoded(png: [u8]) -> Option<image.Image> needs { std.sys.Stdio } {
+    try { .Some(image.decode(png, image.Caps.default())?) } catch {
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
+            complain("the image could not be read")
+            .None
+        }
+    }
+}
+
+priv fn captured_image(shot: bitemark.platform.Shot) -> Option<image.Image> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    try {
+        match bitemark.platform.capture(shot)? {
+            .Taken { png } => decoded(png.view_of()),
+            .Cancelled => .None,
+        }
+    } catch {
+        bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => {
+            complain("the screen could not be captured")
+            .None
+        }
+    }
+}
+
+priv fn chosen_image() -> Option<image.Image> needs { std.sys.Fs, std.sys.Stdio, ui.desktop.Host } {
+    let .Some(path) = picked(ui.desktop.OpenFileOptions { allowed_extensions: ["png"] }) else { return .None }
+    let png = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { .. } => {
+            complain("the image could not be opened")
+            return .None
+        }
+    }
+    decoded(png.view_of())
+}
+
+priv fn pasted_image() -> Option<image.Image> needs { std.sys.Stdio, ui.desktop.Host } {
+    let pasted = try { bitemark.platform.paste_png()? } catch {
+        bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => {
+            complain("the clipboard could not be read")
+            return .None
+        }
+    }
+    let .Some(png) = pasted else { return .None }
+    decoded(png.view_of())
+}
+
+/// Sets the global hotkey to `wanted`, or takes it off.
+priv fn hold_hotkey(mut runner: ui.app.Runner<Win, AppMsg>, wanted: Option<Shortcut>) -> bool needs { ui.WindowHost } {
+    let held = false
+    let _ = runner.with_window(Win.Anchor) { win =>
+        // Nothing to do if it was not set.
+        let _ = win.unregister_hotkey(HOTKEY)
+        if wanted is .Some(shortcut) { held = win.register_hotkey(HOTKEY, shortcut.code, shortcut.mods) }
+    }
+    held
+}
+
+/// Opens an editor over `source`, if there is one. The screen is asked first, so the window
+/// opens with its size.
+priv fn show(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, move source: Option<image.Image>) needs { ui.WindowHost } {
+    let .Some(found) = move source else { return }
+    // `WindowInfo.scale` is the one of `window_display`.
+    let density: f32 = if runner.window(Win.Anchor) is .Some(info) { info.scale } else { 2.0 }
+    let _ = runner.with_window(Win.Anchor) { win =>
+        if win.window_display() is .Some(display) {
+            d.area = display.visible_rect()
+            d.top_left = display.top_left_origin()
+        }
+    }
+    add_editor(mut d, move found, density)
+}
+
+priv fn show_settings(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>) needs { ui.WindowHost, System } {
+    let allowed = System.screen_allowed()
+    if open_settings(mut d, allowed) { return }
+    let _ = runner.with_window(Win.Settings) { win => win.set_visible(true) }
+    System.bring_forward()
+}
+
+priv fn update_menu(d: Desk) needs { System } {
+    let shortcut = std.text.join(shown(d.panel.settings.shortcut), "")
+    System.menu_update(shortcut, System.login_on())
+}
+
+/// Takes every choice that waits in the menu.
+priv fn read_menu(mut d: Desk) needs { System } {
+    loop {
+        let .Some(choice) = System.menu_next(d.menu_fd) else { break }
+        choose(mut d, choice)
+    }
+}
+
+/// Drops the presses that the next turn delivers. That turn must not wait for an event: it would
+/// drop the first press made after it started to wait.
+priv fn stop_listening(mut d: Desk) {
+    d.deaf = true
+    d.wake = true
+}
+
+/// After a capture or a file dialog: what was pressed meanwhile arrives late, and is dropped.
+priv fn came_back(mut d: Desk) needs { System } {
+    stop_listening(mut d)
+    read_menu(mut d)
+}
+
+priv fn act(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, job: Job) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, ui.WindowHost, System } {
+    match job {
+        .Capture(shot) => {
+            if System.screen_allowed() {
+                let source = captured_image(shot)
+                came_back(mut d)
+                show(mut d, mut runner, move source)
+            } else {
+                System.ask_for_screen()
+                show_settings(mut d, mut runner)
+            }
+        }
+        .OpenFile => {
+            System.bring_forward()
+            let source = chosen_image()
+            came_back(mut d)
+            show(mut d, mut runner, move source)
+        }
+        .Paste => {
+            let source = pasted_image()
+            show(mut d, mut runner, move source)
+        }
+        .ToggleLogin => {
+            try { System.set_login(!System.login_on())? } catch {
+                bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => complain("the login item could not be changed"),
+            }
+            update_menu(d)
+        }
+        .OpenSettings => show_settings(mut d, mut runner),
+        .AskAllowed => d.panel.allowed = System.screen_allowed(),
+        .Wish(wish) => {
+            if wish == .PickFolder { System.bring_forward() }
+            let renamed = grant(mut d, wish) { wanted => hold_hotkey(mut runner, wanted) }
+            if wish == .PickFolder { came_back(mut d) }
+            if renamed { update_menu(d) }
+        }
+        .Quit => runner.request_quit(),
+    }
+}
+
+priv fn menu_text(lang: Lang) -> bitemark.platform.MenuText {
+    let text = strings(lang)
+    bitemark.platform.MenuText {
+        area: text.menu_area.clone(),
+        screen: text.menu_screen.clone(),
+        delayed: text.menu_delayed.clone(),
+        open_file: text.menu_open_file.clone(),
+        clipboard: text.menu_clipboard.clone(),
+        login: text.menu_login.clone(),
+        settings: text.menu_settings.clone(),
+        quit: text.menu_quit.clone(),
+    }
+}
+
+/// What the program does when it starts to wait in the menu bar.
+priv fn settle_in(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>) needs { ui.WindowHost, System } fails { bitemark.platform.Error } {
+    d.menu_fd = System.menu_open(menu_text(d.panel.lang))?
+    update_menu(d)
+    d.held = hold_hotkey(mut runner, .Some(d.panel.settings.shortcut))
+    if !d.held { show_settings(mut d, mut runner) }
+}
+
+/// Uploads what the window of an editor shows, the first time it is there.
+priv fn upload(mut e: Editor, mut win: ui.Window, fonts: bitemark.platform.Fonts) needs { ui.WindowHost } {
+    e.state.image = win.upload_image(e.source.pixels.view_of(), e.source.w.to_u64(), e.source.h.to_u64())
+    register(mut e.state, mut win, fonts)
+    let density = e.state.density
+    if win.window_display() is .Some(display) {
+        if display.scale > 0.0 { density = display.scale }
+    }
+    let (dots, side) = dot_pixels(density)
+    e.state.dots = win.upload_image(dots.view_of(), side, side)
+    upload_icons(mut e.state, mut win, density)
+    // It opened on a screen with another density: the capture is scaled again, in the window as it is.
+    if density != e.state.density { fit(mut e.state, e.source.w, e.source.h, density) }
+}
+
+/// Does what the window of an editor needs after a turn. True when it has to be drawn again.
+priv fn tend(mut e: Editor, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bitemark.platform.Fonts) -> bool needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host, ui.WindowHost, System } {
+    let win_id = Win.Editor(e.id)
+    if !runner.is_open(win_id) { return false }
+    let changed = false
+    if !e.ready {
+        let _ = runner.with_window(win_id) { win => upload(mut e, mut win, fonts) }
+        System.bring_forward()
+        e.ready = true
+        changed = true
+    }
+    if runner.window(win_id) is .Some(info) {
+        if info.w != e.state.win.w || info.h != e.state.win.h {
+            resize_window(mut e.state, ui.Size { w: info.w, h: info.h })
+            changed = true
+        }
+    }
+    let stale = match_previews(e.state)
+    if stale.keep < e.state.previews.len() || !stale.fresh.is_empty() {
+        let _ = runner.with_window(win_id) { win => refresh(mut e.state, mut win, move stale, fonts.bold.bytes.view_of()) }
+        changed = true
+    }
+    if e.state.request != .None {
+        perform(mut e.state, e.source, fonts.bold.bytes.view_of())
+        changed = true
+    }
+    changed
+}
+
+/// Registers the fonts in the window of Settings.
+priv fn panel_faces(mut p: Panel, mut win: ui.Window, fonts: bitemark.platform.Fonts) needs { ui.WindowHost } {
+    let bold = ui.FACE_USER
+    let regular = ui.FACE_USER + 1u8
+    if add_face(mut win, bold, fonts.bold.path, 3u8) { p.faces.bold = bold }
+    if add_face(mut win, regular, fonts.regular, 0u8) { p.faces.regular = regular }
+}
+
+priv fn tend_all(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bitemark.platform.Fonts) needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host, ui.WindowHost, System } {
+    for i in 0..d.editors.len() {
+        if tend(mut d.editors[i], mut runner, fonts) { d.redraw = true }
+    }
+    if d.settings_open && !d.settings_ready && runner.is_open(Win.Settings) {
+        let _ = runner.with_window(Win.Settings) { win => panel_faces(mut d.panel, mut win, fonts) }
+        System.bring_forward()
+        d.settings_ready = true
+        d.redraw = true
+    }
+}
+
+/// The distance from the near edge of an axis with `room` to spare: centered, and `steps` times
+/// `CASCADE` further while that fits. 0 without room.
+priv fn placed(room: f32, steps: u64) -> f32 {
+    if room <= 0.0 { return 0.0 }
+    let middle = room / 2.0
+    let fitting = (middle / CASCADE).floor().to_u64()
+    middle + std.num.min(steps, fitting).to_f32() * CASCADE
+}
+
+/// Where the window of the editor number `n`, from 0, opens: in the middle of `area`, moved right
+/// and down from the one before. `top_left` says that y grows downwards.
+priv fn cascade(area: ui.Rect, top_left: bool, size: ui.Size, n: u64) -> ui.app.Point {
+    let left = placed(area.w - size.w, n % CASCADE_STEPS)
+    let top = placed(area.h - size.h, n % CASCADE_STEPS)
+    let y = if top_left { area.y + top } else { area.y + area.h - top - size.h }
+    ui.app.Point { x: area.x + left, y: y }
+}
+
+priv fn editor_spec(s: State, id: u64, area: ui.Rect, top_left: bool) -> ui.app.WindowSpec {
+    let size = window_size(s)
+    let origin: Option<ui.app.Point> = if area.w > 0.0 { .Some(cascade(area, top_left, size, id - 1)) } else { .None }
+    // A smallest size above the one of the window would make the system resize it.
+    let least = smallest_size(s)
+    let min = ui.Size { w: std.num.min(least.w, s.win.w), h: std.num.min(least.h, s.win.h) }
+    let kind = ui.app.WindowKind.Standard { initial_size: size, initial_origin: origin, min: .Some(min), toolbar: .Unified {} }
+    ui.app.WindowSpec { kind: kind, capacity: 1024 }
+}
+
+/// The height of the window of Settings, with room for the taller screen, the one that lacks the
+/// permission: the window keeps its size when that changes.
+priv fn settings_height(p: Panel) -> f32 {
+    let missing = Panel {
+        settings: Settings { shortcut: p.settings.shortcut, folder: p.settings.folder.clone() },
+        system_folder: p.system_folder.clone(),
+        home: p.home.clone(),
+        allowed: false,
+        faces: p.faces,
+        lang: p.lang,
+    }
+    panel_height(missing)
+}
+
+/// Whether some editor shows a status, which the timer ages.
+priv fn telling(d: Desk) -> bool {
+    for i in 0..d.editors.len() {
+        if d.editors[i].state.status != .None { return true }
+    }
+    false
+}
+
+priv fn wants_dock(d: Desk) -> bool { !d.editors.is_empty() || d.settings_open }
+
+/// With a second one `ui` wakes 60 times a second, so `Once` drops the hidden one as soon as its
+/// editor is open. The resident program keeps it and pays that while something else is open: the
+/// hidden window owns the hotkey and the Dock icon.
+priv fn wants_anchor(d: Desk) -> bool {
+    if d.resident || d.next_id == 1 { return true }
+    for i in 0..d.editors.len() {
+        if !d.editors[i].ready { return true }
+    }
+    false
+}
+
+priv fn declare(d: Desk, mut shell: ui.app.Shell<Win, AppMsg>) {
+    if wants_anchor(d) {
+        let hidden = ui.app.WindowKind.Standard { initial_size: ui.Size { w: 200.0, h: 100.0 }, visible: false }
+        shell.window_with(Win.Anchor, "Bitemark", ui.app.WindowSpec { kind: hidden })
+    }
+    shell.on_quit(AppMsg.Quit)
+    for i in 0..d.editors.len() {
+        let id = d.editors[i].id
+        shell.window_with(Win.Editor(id), "Bitemark", editor_spec(d.editors[i].state, id, d.area, d.top_left))
+        shell.on_close(AppMsg.Closed(Win.Editor(id)))
+    }
+    if d.settings_open {
+        let size = ui.Size { w: PANEL_W, h: settings_height(d.panel) }
+        let kind = ui.app.WindowKind.Standard { initial_size: size, min: .Some(size), toolbar: .Unified {} }
+        let text = strings(d.panel.lang)
+        shell.window_with(Win.Settings, text.settings, ui.app.WindowSpec { kind: kind })
+        shell.on_close(AppMsg.Closed(Win.Settings))
+        shell.on_change { info => AppMsg.Changed { win: Win.Settings, focused: info.focused } }
+    }
+    if d.menu_fd >= 0 { shell.fd(d.menu_fd, AppMsg.Menu) }
+    if telling(d) { shell.every("tick", std.time.millis(TICK_MS), AppMsg.Tick) }
+}
+
+priv fn draw_editor(id: u64, s: State, mut v: ui.View<AppMsg>) {
+    v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods { cmd: true }, AppMsg.OpenSettings)
+    v.scope("editor", |move m: Msg| -> AppMsg { AppMsg.Editor { id: id, msg: move m } }) { mut v => draw(s, mut v) }
+}
+
+priv fn draw_settings(p: Panel, mut v: ui.View<AppMsg>) {
+    let ground = v.style(ui.Style { pad: ui.Insets {}, bg: .Some(color(BACKGROUND)) })
+    v.col("window", ui.Box { w: .Fixed { pt: PANEL_W }, h: .Fixed { pt: settings_height(p) }, style: ground }) { mut v =>
+        v.scope("settings", |move m: PanelMsg| -> AppMsg { AppMsg.Panel(m) }) { mut v => draw_panel(p, mut v) }
+    }
+}
+
+priv fn draw_window(win: Win, d: Desk, mut v: ui.View<AppMsg>) {
+    match win {
+        .Anchor => v.key(ui.KeyIn.Hotkey { id: HOTKEY }, ui.Mods {}, AppMsg.Hotkey),
+        .Editor(id) => {
+            if find(d, id) is .Some(i) { draw_editor(id, d.editors[i].state, mut v) }
+        }
+        .Settings => draw_settings(d.panel, mut v),
+    }
+}
+
+/// One turn of the program: the screen, and then what was asked of the system. False when the
+/// program ends.
+priv fn one_turn(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bitemark.platform.Fonts) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, ui.WindowHost, System } fails { bitemark.platform.Error } {
+    let late = d.deaf
+    let running = runner.next(
+        mut d,
+        { s, shell => declare(s, mut shell) },
+        { w, s, v => draw_window(w, s, mut v) },
+        on_app,
+    )
+    if !running { return false }
+    if late {
+        // That turn delivered what was pressed while the program was away.
+        read_menu(mut d)
+        d.menu_ready = false
+        d.deaf = false
+    }
+    if !d.started {
+        d.started = true
+        if d.resident {
+            settle_in(mut d, mut runner)?
+        } else {
+            let given = std.mem.replace(mut d.given, .None)
+            show(mut d, mut runner, move given)
+        }
+    }
+    if d.menu_ready {
+        d.menu_ready = false
+        read_menu(mut d)
+    }
+    let jobs = std.mem.take(mut d.jobs)
+    for job in jobs {
+        act(mut d, mut runner, job)
+        d.redraw = true
+        if job == .Quit { break }
+    }
+    drop_unopened(mut d) { win => runner.has_open_error(win) }
+    tend_all(mut d, mut runner, fonts)
+    finish_closing(mut d)
+    if !d.resident && d.editors.is_empty() { return false }
+    // Before the turn that opens a window, so it opens in front. The first time it is always set:
+    // the program may start with it off.
+    let dock = wants_dock(d)
+    if d.docked != .Some(dock) {
+        d.docked = .Some(dock)
+        let _ = runner.with_window(Win.Anchor) { win => let _ = win.set_dock_icon_visible(dock) }
+    }
+    if d.redraw {
+        d.redraw = false
+        runner.invalidate_all()
+    }
+    if d.wake {
+        d.wake = false
+        runner.wake_now()
+    }
+    true
+}
+
+/// Runs the program until the user quits it, or closes the window of `Once`.
+pub fn run_app(start: Start, lang: Lang, fonts: bitemark.platform.Fonts) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, ui.desktop.Host, ui.WindowHost, bitemark.platform.Native } fails { bitemark.platform.Error } {
+    let resident = start is .Resident
+    let home = std.sys.Env.var("HOME") ?? ""
+    let d = desk(lang, resident, bitemark.platform.settings_folder(), bitemark.platform.captures_folder(), home)
+    if start is .Once(source) { d.given = .Some(source.clone()) }
+    let runner = ui.app.Runner.open<Win, AppMsg>()
+    defer runner.close()
+    runner.set_quit_policy(.Explicit)
+    // The first turn only opens the hidden window, and must not wait for an event.
+    runner.wake_now()
+    provide { NativeSystem() } {
+        loop {
+            if !one_turn(mut d, mut runner, fonts)? { break }
+        }
+    }
+}

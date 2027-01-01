@@ -9,7 +9,11 @@
 // byte written when it is chosen.
 enum { BM_AREA, BM_SCREEN, BM_DELAYED, BM_OPEN_FILE, BM_CLIPBOARD, BM_LOGIN, BM_SETTINGS, BM_QUIT, BM_ENTRIES };
 
-@interface BMTray : NSObject {
+static bool bm_login_enabled(void) {
+    return SMAppService.mainAppService.status == SMAppServiceStatusEnabled;
+}
+
+@interface BMTray : NSObject <NSMenuDelegate> {
 @public
     int out;
     NSStatusItem *item;
@@ -23,6 +27,13 @@ enum { BM_AREA, BM_SCREEN, BM_DELAYED, BM_OPEN_FILE, BM_CLIPBOARD, BM_LOGIN, BM_
     uint8_t byte = (uint8_t)sender.tag;
     // The pipe does not block: a choice is dropped only if thousands are waiting.
     (void)write(out, &byte, 1);
+}
+
+// The tick is asked each time, since the login item can be changed in the system settings.
+- (void)menuWillOpen:(NSMenu *)opened {
+    @autoreleasepool {
+        [opened itemWithTag:BM_LOGIN + 1].state = bm_login_enabled() ? NSControlStateValueOn : NSControlStateValueOff;
+    }
 }
 @end
 
@@ -80,8 +91,9 @@ static NSImage *bm_icon(void) {
     return image;
 }
 
-static NSMenu *bm_menu(NSArray<NSString *> *titles, id target) {
+static NSMenu *bm_menu(NSArray<NSString *> *titles, BMTray *target) {
     NSMenu *menu = [NSMenu new];
+    menu.delegate = target;
     for (NSInteger i = 0; i < BM_ENTRIES; i++) {
         if (i == BM_OPEN_FILE || i == BM_LOGIN || i == BM_QUIT) [menu addItem:NSMenuItem.separatorItem];
         NSString *key = i == BM_SETTINGS ? @"," : i == BM_QUIT ? @"q" : @"";
@@ -166,7 +178,7 @@ void bm_ask_for_screen(void) { (void)CGRequestScreenCaptureAccess(); }
 
 bool bm_login_on(void) {
     @autoreleasepool {
-        return SMAppService.mainAppService.status == SMAppServiceStatusEnabled;
+        return bm_login_enabled();
     }
 }
 

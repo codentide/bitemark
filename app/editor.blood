@@ -819,8 +819,11 @@ priv fn place(mut s: State, x: f32, y: f32, mut cmds: ui.Cmds<Msg>) {
     let at_y = if origin.y + floored_y.to_f32() * s.scale < highest { ((highest - origin.y) / s.scale).ceil().to_i64() } else { floored_y }
     let at = bitemark.core.Point { x: at_x, y: at_y }
     s.typing = .Some(Typing { at: at, text: "", w: w, h: h })
-    cmds.focus(ui.key("root").child("mat").child("typing").child("draft"))
+    cmds.focus(draft_path(ui.key("root")))
 }
+
+/// The text field, from the key of the root of `draw`.
+priv fn draft_path(root: ui.Id) -> ui.Id { root.child("mat").child("typing").child("draft") }
 
 /// Takes the new text of the field, unless it cannot be measured, the font lacks one of its
 /// characters, or it grows past the right edge of the mat.

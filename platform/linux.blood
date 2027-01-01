@@ -31,3 +31,5 @@ priv fn linux_set_login(_on: bool) fails { Error } { fail Error.Unsupported }
 priv fn linux_captures_folder() -> str needs { std.sys.Env } { desktop_folder(home_folder()) }
 
 priv fn linux_settings_folder() -> str needs { std.sys.Env } { support_folder(home_folder()) }
+
+priv fn linux_in_bundle() -> bool { false }
