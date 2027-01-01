@@ -9,7 +9,24 @@ Bitemark is a screenshot tool for macOS. Press a hotkey, select an area, and it 
 
 It lives in the menu bar. There is no account and nothing is uploaded.
 
-> **Early build.** There is no download yet: you build it from source. It is written in [Blood](https://github.com/anomalyco/blood), a pre-alpha language.
+> **Early build.** It works, and it can still change a lot. It is written in [Blood](https://github.com/anomalyco/blood), a pre-alpha language.
+
+## Install
+
+You need a Mac with Apple silicon and macOS 15 or later.
+
+**With a command.** It downloads the last release, checks who signed it and puts it in Applications. Run it again to update. You can [read it first](scripts/install.sh).
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/codentide/bitemark/main/scripts/install.sh | bash
+```
+
+**With the disk image.** Download it from the [last release](https://github.com/codentide/bitemark/releases/latest) and drag Bitemark to Applications. macOS blocks it the first time, because it is not signed with an Apple Developer account:
+
+1. Open Bitemark, and choose **Done** in the warning. Do not move it to the Trash.
+2. Go to **System Settings > Privacy & Security**, and at the end choose **Open Anyway**.
+
+Either way, macOS asks for a permission called screen and system audio recording on the first capture. Bitemark only takes still pictures, when you ask for one. It does not record sound.
 
 ## What it does
 
@@ -26,7 +43,7 @@ It lives in the menu bar. There is no account and nothing is uploaded.
 | Keys | Action |
 |---|---|
 | `⇧⌘2` | Capture an area from any app. Change it in Settings |
-| `⌘C` | Copy the image with its marks |
+| `⌘C` | Copy the image with its marks, and close the editor. Settings can keep it open |
 | `⌘S` | Save a PNG in your screenshots folder |
 | `⌘Z` | Undo the last mark |
 | `Enter` / `Esc` | Keep or discard the text you are typing |
@@ -41,8 +58,6 @@ cd bitemark
 scripts/app.sh
 open build/Bitemark.app
 ```
-
-macOS asks for the screen recording permission on the first capture.
 
 If you build often, run `scripts/certificate.sh` once. It creates a local signing certificate, so macOS does not ask for that permission after every build.
 
