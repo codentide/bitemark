@@ -67,6 +67,7 @@ Decidido por Marco:
 - Undo y redo cubren cada cambio: poner, mover, cambiar de tamaño y borrar.
 - Escape va por pasos: cancela el texto que se escribe; si no, suelta la marca seleccionada; si no, cierra el editor. Con marcas sin
   copiar ni guardar avisa, y cierra al segundo Escape.
+- El botón rojo, `⌘W`, `⌘Q` y Salir avisan igual que Escape, y cierran si se repite.
 - PrtSc sirve como atajo, solo o con modificadoras. En una Mac esa tecla es F13.
 
 Decidido al planear:

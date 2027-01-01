@@ -123,8 +123,8 @@ priv struct Desk {
     redraw: bool = false,
     /// A window is to be opened, so the next turn must not wait for an event.
     wake: bool = false,
-    /// An Escape was taken and its key may still be down: it repeats, and would walk every step.
-    escape_held: bool = false,
+    /// A press did one step and its key may still be down: it repeats, and would walk the next ones.
+    key_held: bool = false,
     /// The keyboard is to be looked at for F13 to F20 in this turn.
     look_for_key: bool = false,
     /// Whether one of them was held at the last look. The end of a recording does not reset it.
@@ -219,14 +219,27 @@ priv fn remove_editor(mut d: Desk, i: u64) {
     let _ = d.editors.remove(i) catch { NotFound => return }
 }
 
-/// Removes the editor, unless the failure of a save has not been seen: then it is said again.
+/// Removes the editor, unless something would be lost that the user does not know about: then it
+/// says what, and stays. The failure of a save that has not been seen goes first.
 priv fn close_editor(mut d: Desk, i: u64) {
+    let warned = d.editors[i].state.status == .Unsaved
     if d.editors[i].state.unseen {
         remind(mut d.editors[i].state)
-        d.redraw = true
+    } else if at_risk(d.editors[i].state) {
+        notify(mut d.editors[i].state, .Unsaved)
     } else {
         remove_editor(mut d, i)
+        // Its marks went with this press, and the repeat must not take those of another one.
+        if warned { d.key_held = true }
+        return
     }
+    d.key_held = true
+    d.redraw = true
+}
+
+/// Closes the editor once its requests are done. It is listed once, so that it is warned only once.
+priv fn close_later(mut d: Desk, id: u64) {
+    if !d.closing.contains(id) { d.closing.push(id) }
 }
 
 /// Closes the editors whose requests are done.
@@ -264,11 +277,13 @@ priv fn close_window(mut d: Desk, win: Win) {
         .Anchor => {}
         .Editor(id) => {
             let .Some(i) = find(d, id) else { return }
+            // What is being written counts as a mark, and is not lost.
+            confirm(mut d.editors[i].state)
             if d.editors[i].state.requests.is_empty() {
                 close_editor(mut d, i)
             } else {
                 // The loop does the requests first.
-                d.closing.push(id)
+                close_later(mut d, id)
             }
         }
         .Settings => {
@@ -297,8 +312,8 @@ priv fn edit(mut d: Desk, id: u64, move msg: Msg, mut cmds: ui.Cmds<AppMsg>) {
     }
     if msg == .Cancel {
         // One press is one step, also when it closed its editor and another one took the key.
-        if d.escape_held { return }
-        d.escape_held = true
+        if d.key_held { return }
+        d.key_held = true
     }
     let inner = ui.Cmds.new<Msg>()
     on(mut d.editors[i].state, move msg, mut inner)
@@ -362,7 +377,10 @@ priv fn on_app(mut d: Desk, move msg: AppMsg, mut cmds: ui.Cmds<AppMsg>) {
         AppMsg.Editor { id, msg: inner } => edit(mut d, id, move inner, mut cmds),
         AppMsg.Panel(inner) => edit_panel(mut d, inner),
         AppMsg.Link => d.link_ready = true,
-        AppMsg.Closed(win) => close_window(mut d, win),
+        AppMsg.Closed(win) => {
+            // A key that closes repeats, and would close what it has only warned about.
+            if !(d.key_held && win is .Editor(_)) { close_window(mut d, win) }
+        }
         AppMsg.Changed { win, focused } => {
             if win == .Settings && !focused { edit_panel(mut d, .Stop) }
         }
@@ -708,23 +726,33 @@ priv fn finish_requests(mut e: Editor, fonts: bitemark.platform.Fonts) needs { s
     e.copied = perform(mut e.state, e.source, fonts.bold.bytes.view_of())
 }
 
-/// Does what is pending in every editor, and ends the program unless the failure of a save has
-/// not been seen: then its window comes forward. True when the program ends.
+/// Does what is pending in every editor, and ends the program unless something would be lost that
+/// the user does not know about: then each editor with it says so, and the first one comes forward.
+/// True when the program ends.
 priv fn quit(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bitemark.platform.Fonts) -> bool needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host, ui.WindowHost, System } {
     for i in 0..d.editors.len() {
+        confirm(mut d.editors[i].state)
         finish_requests(mut d.editors[i], fonts)
     }
     let shown = false
     for i in 0..d.editors.len() {
-        if !d.editors[i].state.unseen { continue }
-        remind(mut d.editors[i].state)
+        if d.editors[i].state.unseen {
+            remind(mut d.editors[i].state)
+        } else if at_risk(d.editors[i].state) {
+            notify(mut d.editors[i].state, .Unsaved)
+        } else {
+            continue
+        }
         if shown { continue }
         shown = true
         let win_id = Win.Editor(d.editors[i].id)
         let _ = runner.with_window(win_id) { win => win.set_visible(true) }
         System.bring_forward()
     }
-    if shown { return false }
+    if shown {
+        d.key_held = true
+        return false
+    }
     runner.request_quit()
     true
 }
@@ -767,14 +795,15 @@ priv fn act(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, job: Job, fonts
         }
         // Quitting now would lose a capture that nobody has seen.
         .Quit => {
-            if !opening(d) && quit(mut d, mut runner, fonts) {
+            // While the key of a warning is down this is its repeat.
+            if !d.key_held && !opening(d) && quit(mut d, mut runner, fonts) {
                 report_back(mut d, .Quit)
                 return true
             }
             report_back(mut d, .Stay)
         }
         .Leave => {
-            if !opening(d) && quit(mut d, mut runner, fonts) { return true }
+            if !d.key_held && !opening(d) && quit(mut d, mut runner, fonts) { return true }
             report_back(mut d, .Stay)
         }
     }
@@ -866,7 +895,7 @@ priv fn close_copied(mut d: Desk) needs { System } {
         if d.panel.settings.close && d.editors[i].state.status == .Copied && System.key_down() { continue }
         d.editors[i].copied = false
         if !d.panel.settings.close { continue }
-        d.closing.push(d.editors[i].id)
+        close_later(mut d, d.editors[i].id)
         report_back(mut d, .Bite)
         // The next turn is the one that takes the window away.
         d.wake = true
@@ -960,8 +989,8 @@ priv fn declare(d: Desk, mut shell: ui.app.Shell<Win, AppMsg>) {
     }
     let fd = watched(d)
     if fd >= 0 { shell.fd(fd, AppMsg.Link) }
-    // The ticks also wake the loop to see the key of Escape go up.
-    if telling(d) || d.escape_held { shell.every("tick", std.time.millis(TICK_MS), AppMsg.Tick) }
+    // The ticks also wake the loop to see a held key go up.
+    if telling(d) || d.key_held { shell.every("tick", std.time.millis(TICK_MS), AppMsg.Tick) }
     // A timer of its own: `Tick` ages the notices.
     if d.settings_open && d.panel.recording { shell.every("extra-key", std.time.millis(EXTRA_KEY_MS), AppMsg.ExtraKey) }
 }
@@ -998,7 +1027,7 @@ priv fn one_turn(mut d: Desk, mut runner: ui.app.Runner<Win, AppMsg>, fonts: bit
         on_app,
     )
     if !running { return false }
-    if d.escape_held && !System.key_down() { d.escape_held = false }
+    if d.key_held && !System.key_down() { d.key_held = false }
     if !d.started {
         d.started = true
         // What was said before the first turn is already there.

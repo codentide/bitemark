@@ -1514,6 +1514,39 @@ test "the bottom bar closes the window under the mat" {
     assert r == ui.Rect { x: 0.0, y: 428.0, w: 680.0, h: 32.0 }
 }
 
+test "the warning of lost marks fits in the smallest window" {
+    for lang in [Lang.En, Lang.Es] {
+        let state = State { lang: lang }
+        fit(mut state, 160, 136, 1.0)
+        resize_window(mut state, smallest_size(state))
+        notify(mut state, .Unsaved)
+        let w = ui.Scene.open<Msg>(1024u64, state.win.w, state.win.h)
+        w.prefer(.Instant)
+        let .Some(r) = toast_rect(mut w, state) else {
+            assert false
+            return
+        }
+        assert r.x >= 0.0 && r.x + r.w <= state.win.w
+        assert r.y >= BAR_H && r.y + r.h <= BAR_H + mat_size(state).h
+        // The panel is as wide as its words need: the label, the words, the gap and the padding.
+        let text = strings(lang)
+        let needed = mono_w(text.unsaved_tag, 12.0) + 18.0 + 10.0 + mono_w(text.escape_again, 12.0) + 22.0
+        assert needed <= state.win.w
+    }
+}
+
+test "the font of the warning of lost marks draws all its characters" {
+    provide { std.sys.Host } {
+        let fonts = bitemark.platform.fonts_in("assets/fonts")?
+        let regular = std.sys.Fs.read(fonts.regular)?
+        for lang in [Lang.En, Lang.Es] {
+            let text = strings(lang)
+            assert bitemark.core.has_glyphs(regular.view_of(), text.escape_again)?
+            assert bitemark.core.has_glyphs(fonts.bold.bytes.view_of(), text.unsaved_tag)?
+        }
+    }
+}
+
 test "the texts of the bottom bar fit in the smallest window" {
     for lang in [Lang.En, Lang.Es] {
         let text = strings(lang)
@@ -2303,10 +2336,10 @@ test "the warning of Escape goes with any other action and after its time" {
     warned_then(mut state, Msg.Drag { kind: .Start, from: bitemark.core.Point {}, to: bitemark.core.Point {} })
 }
 
-test "the warning of Escape has its words" {
+test "the warning of lost marks has its words" {
     assert strings(.En).unsaved_tag == "NOT SAVED" && strings(.Es).unsaved_tag == "SIN GUARDAR"
-    assert strings(.En).escape_again == "Escape again closes and loses your marks"
-    assert strings(.Es).escape_again == "Escape otra vez cierra y pierde las marcas"
+    assert strings(.En).escape_again == "Are you sure? Close again to leave"
+    assert strings(.Es).escape_again == "¿Seguro? Cierra otra vez para salir"
     assert strings(.En).grab == "Move" && strings(.Es).grab == "Mover"
     assert strings(.En).redo == "Redo" && strings(.Es).redo == "Rehacer"
     assert strings(.En).foot_delete == "delete" && strings(.Es).foot_delete == "borrar"

@@ -1043,7 +1043,7 @@ priv fn tri(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas
 }
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    // Doing anything else answers the warning of Escape.
+    // Doing anything else answers the warning that marks would be lost.
     if s.status == .Unsaved && !(msg is .Tick || msg is .Over(_) || msg is .Cancel) { s.status = .None }
     match move msg {
         Msg.Place { x, y } => place(mut s, x, y, mut cmds),
@@ -1117,6 +1117,12 @@ priv fn changed(mut s: State) {
     s.status = .None
 }
 
+/// Whether closing now would lose marks without a warning: they are in no file, were not copied,
+/// and the notice that says so is not up.
+priv fn at_risk(s: State) -> bool {
+    !s.doc.annotations.is_empty() && !s.saved && !s.taken && s.status != .Unsaved
+}
+
 /// One step back for each press: the text being written, the selected mark, and then the editor,
 /// which warns first when its marks would be lost. During a drag it does nothing.
 priv fn escape(mut s: State) {
@@ -1125,7 +1131,7 @@ priv fn escape(mut s: State) {
         s.typing = .None
     } else if s.picked.is_some() {
         s.picked = .None
-    } else if !s.doc.annotations.is_empty() && !s.saved && !s.taken && s.status != .Unsaved {
+    } else if at_risk(s) {
         notify(mut s, .Unsaved)
     } else {
         s.leaving = true

@@ -24,7 +24,7 @@ pub struct Strings {
     /// Whether the marks are in a file, as the bottom bar says it.
     pub saved: str,
     pub not_saved: str,
-    /// The warning of Escape: its red label and its words.
+    /// The warning before marks are lost: its red label and its words.
     pub unsaved_tag: str,
     pub escape_again: str,
     /// The names of the shortcuts in the bottom bar.
@@ -108,7 +108,7 @@ pub fn strings(lang: Lang) -> Strings {
             saved: "saved",
             not_saved: "not saved",
             unsaved_tag: "NOT SAVED",
-            escape_again: "Escape again closes and loses your marks",
+            escape_again: "Are you sure? Close again to leave",
             foot_delete: "delete",
             foot_undo: "undo",
             foot_save: "save",
@@ -180,7 +180,7 @@ pub fn strings(lang: Lang) -> Strings {
             saved: "guardado",
             not_saved: "sin guardar",
             unsaved_tag: "SIN GUARDAR",
-            escape_again: "Escape otra vez cierra y pierde las marcas",
+            escape_again: "¿Seguro? Cierra otra vez para salir",
             foot_delete: "borrar",
             foot_undo: "deshacer",
             foot_save: "guardar",
