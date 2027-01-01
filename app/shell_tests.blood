@@ -1869,3 +1869,30 @@ test "while Settings records, the turns look at the keyboard and ask for the new
         assert !d.panel.recording && heard_back() == ["use\tf13"]
     }
 }
+
+test "the ticks run while Escape is held, with nothing to tell" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, ui.desktop.Host.Memory, ui.WindowHost, FakeSystem() } {
+        prepare()?
+        let d = new_desk()
+        let runner = headless()
+        defer runner.close()
+        two_marked(mut d, mut runner)?
+        d.editors[0].state.picked = .Some(0)
+        std.sys.Fs.write("/key-down", [1u8])?
+        escape_in(mut d, mut runner, 1)
+        assert d.escape_held && d.editors[0].state.status == .None
+        let ticked: Vec<bool> = []
+        let start = runner.now_ns()
+        // The timer goes by the clock of the host, so this waits for it, up to two seconds. The count
+        // of turns ends the wait where that clock does not move.
+        let turns: u64 = 0
+        while ticked.is_empty() && runner.now_ns() - start < 2_000_000_000 && turns < 500_000 {
+            turns += 1
+            assert runner.next(mut d, { s, shell => declare(s, mut shell) }, { w, s, v => draw_window(w, s, mut v) }, { mut s, move msg, mut cmds =>
+                if msg is .Tick { ticked.push(true) }
+                on_app(mut s, move msg, mut cmds)
+            })
+        }
+        assert !ticked.is_empty()
+    }
+}

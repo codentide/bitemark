@@ -51,7 +51,8 @@ pub struct Typing {
 pub struct Preview { pub text: str, pub px: i64, pub cut: u64, pub id: ui.ImageId }
 
 /// What makes `previews` match the annotations: the ones from `keep` on give way to `fresh`,
-/// whose images are not uploaded yet, after releasing the images in `release`.
+/// after releasing the images in `release`. The ones of `fresh` with an image keep it, and the
+/// others are still to be uploaded.
 pub struct Stale { pub keep: u64, pub release: Vec<ui.ImageId>, pub fresh: Vec<Preview> }
 
 /// The window face of each weight of the fonts. The defaults are faces the window already has.
@@ -96,6 +97,8 @@ pub struct State {
     pub taken: bool = false,
     /// Escape asked to close the editor.
     pub leaving: bool = false,
+    /// A change of tool let go of a drag whose press may still be down.
+    priv dropped: bool = false,
     pub previews: Vec<Preview> = [],
     /// Whether the marks of the document are in a file.
     pub saved: bool = false,
@@ -234,6 +237,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         v.key(.Backspace, ui.Mods {}, Msg.Delete)
         v.key(.Delete, ui.Mods {}, Msg.Delete)
         v.key(.Escape, ui.Mods {}, Msg.Cancel)
+        // After Tab these press a button, and `ui` would drop the drag without a word. During
+        // one they do nothing.
+        if s.held.is_some() || s.draft.is_some() {
+            v.key(.Space, ui.Mods {}, Msg.Over(s.over))
+            v.key(.Enter, ui.Mods {}, Msg.Over(s.over))
+        }
         v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods { cmd: true }, Msg.Save)
         // A text field with a selection takes this one first, and copies the selection.
         v.key(ui.KeyIn.Char { ch: 'c' }, ui.Mods { cmd: true }, Msg.Copy)
@@ -537,9 +546,9 @@ priv fn mat(s: State, mut v: ui.View<Msg>) {
             // The text being corrected is in its field.
             if corrected == .Some(i) { continue }
             if dragged == .Some(i) {
-                if s.draft is .Some(draft) { painted(s, mut v, i, draft, true, origin, size) }
+                if s.draft is .Some(draft) { painted(s, mut v, i, draft, origin, size) }
             } else {
-                painted(s, mut v, i, s.doc.annotations[i], false, origin, size)
+                painted(s, mut v, i, s.doc.annotations[i], origin, size)
             }
         }
         if s.held.is_none() {
@@ -577,8 +586,9 @@ priv fn mat(s: State, mut v: ui.View<Msg>) {
         v.on_drag { ev =>
             let from = to_image(ev.start_x - ev.rect.x, ev.start_y - ev.rect.y, size, origin, scale)
             let to = to_image(ev.x - ev.rect.x, ev.y - ev.rect.y, size, origin, scale)
-            // The text tool draws nothing: it drags what the press grabs, and a release writes.
-            if writes && s.held.is_none() && grabbed(s, from).is_none() {
+            // The text tool draws nothing: it drags what the press grabs, and a release writes. The
+            // press that a change of tool let go of writes nothing: `drag` ignores it.
+            if writes && !s.dropped && s.held.is_none() && grabbed(s, from).is_none() {
                 let x = ev.x - ev.rect.x
                 let y = ev.y - ev.rect.y
                 let inside = x >= 0.0 && y >= 0.0 && x < size.w && y < size.h
@@ -591,22 +601,35 @@ priv fn mat(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-/// The mark `a`, which is the one `i` of the document. A text being resized shows the image of its
-/// old size, stretched.
-priv fn painted(s: State, mut v: ui.View<Msg>, i: u64, a: bitemark.core.Annotation, stretched: bool, origin: ui.canvas.Pt, size: ui.Size) {
+/// The mark `a`, which is the one `i` of the document.
+priv fn painted(s: State, mut v: ui.View<Msg>, i: u64, a: bitemark.core.Annotation, origin: ui.canvas.Pt, size: ui.Size) {
     match a {
-        .Text { at, text: content, px, w, h, .. } => {
-            if s.previews.get_view(i) is .Some(preview) {
-                if preview.id.raw != 0 && (stretched || preview.px == px) && preview.text == content {
-                    let x = origin.x + at.x.to_f32() * s.scale
-                    let y = origin.y + at.y.to_f32() * s.scale
-                    let shown = ui.Size { w: w.to_f32() * s.scale, h: h.to_f32() * s.scale }
-                    word(mut v, "ink$i", x, y, shown, preview.id)
-                }
+        .Text { at, text: content, px, w, h, cut } => {
+            if image_of(s, content, px, cut) is .Some(image) {
+                let x = origin.x + at.x.to_f32() * s.scale
+                let y = origin.y + at.y.to_f32() * s.scale
+                let shown = ui.Size { w: w.to_f32() * s.scale, h: h.to_f32() * s.scale }
+                word(mut v, "ink$i", x, y, shown, image)
+            } else {
+                // No image has these words yet: the label alone, until it is uploaded.
+                let corners = corners_at(s, at, w, h, cut)
+                v.canvas_static("ink$i", size) { c => red_label(mut c, corners) }
             }
         }
         .Arrow { .. } | .Frame { .. } => v.canvas_static("ink$i", size) { c => paint(mut c, a, origin, s.scale) },
     }
+}
+
+/// The image of a label with these words and this shape, wherever it is in the list, since the
+/// list changes before the previews do. One of another size is stretched, when there is no other.
+priv fn image_of(s: State, content: str, px: i64, cut: u64) -> Option<ui.ImageId> {
+    let other: Option<ui.ImageId> = .None
+    for i in 0..s.previews.len() {
+        if s.previews[i].id.raw == 0 || s.previews[i].cut != cut || s.previews[i].text != content { continue }
+        if s.previews[i].px == px { return .Some(s.previews[i].id) }
+        other = .Some(s.previews[i].id)
+    }
+    other
 }
 
 /// The point `x`, `y` of the image, in points of the mat.
@@ -977,9 +1000,13 @@ priv fn arrow(mut c: ui.canvas.Ctx, outline: [bitemark.core.Vertex; 7], origin: 
 /// The corners of the label of the text being written, in points of the mat: the place, size and
 /// cut that it will have when confirmed.
 priv fn label_corners(s: State, typing: Typing) -> [ui.canvas.Pt; 6] {
-    let outline = bitemark.core.label_outline(typing.w, typing.h, typing.cut)
-    let origin = mat_origin(s)
-    let at = ui.canvas.Pt.new(origin.x + typing.at.x.to_f32() * s.scale, origin.y + typing.at.y.to_f32() * s.scale)
+    corners_at(s, typing.at, typing.w, typing.h, typing.cut)
+}
+
+/// The corners of the label of `w` by `h` at `corner`, in points of the mat.
+priv fn corners_at(s: State, corner: bitemark.core.Point, w: i64, h: i64, cut: u64) -> [ui.canvas.Pt; 6] {
+    let outline = bitemark.core.label_outline(w, h, cut)
+    let at = on_mat(s, corner.x, corner.y)
     [
         point(outline[0], at, s.scale),
         point(outline[1], at, s.scale),
@@ -1025,6 +1052,12 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         Msg.Cancel => escape(mut s),
         Msg.Drag { kind, from, to } => drag(mut s, kind, bitemark.core.Line { from: from, to: to }),
         Msg.Pick(tool) => {
+            // The mark goes back, and what still comes from the press draws nothing.
+            if s.held.is_some() {
+                s.held = .None
+                s.draft = .None
+                s.dropped = true
+            }
             confirm(mut s)
             s.tool = tool
             if s.picked is .Some(i) {
@@ -1043,7 +1076,10 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         Msg.Redo => {
-            if s.held.is_none() && s.typing.is_none() {
+            if s.typing.is_some() {
+                // Its button took the focus from the field.
+                cmds.focus(draft_path(ui.key("root")))
+            } else if s.held.is_none() {
                 s.picked = .None
                 if s.doc.redo() { changed(mut s) }
             }
@@ -1100,7 +1136,10 @@ priv fn escape(mut s: State) {
 priv fn reopen(mut s: State, at: bitemark.core.Point, mut cmds: ui.Cmds<Msg>) {
     confirm(mut s)
     let .Some((i, _)) = grabbed(s, at) else { return }
-    if s.doc.annotations[i] is .Text { at: corner, text: content, px, w, h, cut } {
+    // A smaller window can leave a text cut by its edges: its field opens inside. The document
+    // takes the new place only with new words.
+    let inside = carried(s, s.doc.annotations[i], 0, 0)
+    if inside is .Text { at: corner, text: content, px, w, h, cut } {
         s.typing = .Some(Typing { at: corner, text: content.clone(), w: w, h: h, px: px, cut: cut, index: .Some(i) })
         s.picked = .Some(i)
         cmds.focus(draft_path(ui.key("root")))
@@ -1203,6 +1242,7 @@ priv fn confirm(mut s: State) {
 }
 
 /// Compares `previews` with the annotations by index, up to the first text, size or cut that differs.
+/// From there on, each label that has an image already keeps it.
 pub fn match_previews(s: State) -> Stale {
     let keep: u64 = 0
     while keep < s.previews.len() && keep < s.doc.annotations.len() {
@@ -1210,13 +1250,26 @@ pub fn match_previews(s: State) -> Stale {
         if s.previews[keep].px != wanted.px || s.previews[keep].text != wanted.text || s.previews[keep].cut != wanted.cut { break }
         keep += 1
     }
-    let release: Vec<ui.ImageId> = []
-    for i in keep..s.previews.len() {
-        if s.previews[i].id.raw != 0 { release.push(s.previews[i].id) }
-    }
+    let kept: Vec<ui.ImageId> = []
     let fresh: Vec<Preview> = []
     for i in keep..s.doc.annotations.len() {
-        fresh.push(preview_of(s.doc.annotations[i]))
+        let wanted = preview_of(s.doc.annotations[i])
+        // Only a text has a size.
+        if wanted.px != 0 {
+            for k in keep..s.previews.len() {
+                let id = s.previews[k].id
+                if id.raw == 0 || kept.contains(id) { continue }
+                if s.previews[k].px != wanted.px || s.previews[k].cut != wanted.cut || s.previews[k].text != wanted.text { continue }
+                wanted.id = id
+                kept.push(id)
+                break
+            }
+        }
+        fresh.push(move wanted)
+    }
+    let release: Vec<ui.ImageId> = []
+    for i in keep..s.previews.len() {
+        if s.previews[i].id.raw != 0 && !kept.contains(s.previews[i].id) { release.push(s.previews[i].id) }
     }
     Stale { keep: keep, release: move release, fresh: move fresh }
 }
@@ -1231,7 +1284,11 @@ priv fn preview_of(a: bitemark.core.Annotation) -> Preview {
 
 /// A drag of a mark that the press grabbed, or else one that draws with the tool.
 priv fn drag(mut s: State, kind: ui.DragKind, line: bitemark.core.Line) {
-    if kind == .Start { grab(mut s, line.from) }
+    if kind == .Start {
+        s.dropped = false
+        grab(mut s, line.from)
+    }
+    if s.dropped { return }
     if s.held.is_some() {
         pull(mut s, kind, line)
         return

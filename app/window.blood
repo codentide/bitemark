@@ -162,7 +162,7 @@ priv fn refresh(mut s: State, mut win: ui.Window, move stale: Stale, font: [u8])
     }
     for preview in stale.fresh {
         let i = s.previews.len()
-        let id = upload_text(mut win, s.doc.annotations[i], preview, font)
+        let id = if preview.id.raw != 0 { preview.id } else { upload_text(mut win, s.doc.annotations[i], preview, font) }
         s.previews.push(Preview { text: preview.text.clone(), px: preview.px, cut: preview.cut, id: id })
     }
 }
