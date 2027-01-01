@@ -1,0 +1,605 @@
+namespace bitemark.app
+
+/// Answers for the system and keeps in `/log` what it was asked, in order. What the editor says is
+/// in `/heard`, and it is gone once that is empty and `/gone` is there. `/no-screen`, `/no-editor`,
+/// `/no-copy`, `/no-login` and `/refused`, with the code of a shortcut, make it say no.
+priv layer FakeMachine(): Machine needs { std.sys.Fs } {
+    fn reside(text: bitemark.platform.MenuText) fails { bitemark.platform.Error } { append("/log", "reside") }
+    fn wait_next() -> bitemark.platform.Happening {
+        let waiting = std.sys.Fs.read("/happenings") catch { std.sys.IoError { .. } => [] }
+        if waiting.is_empty() {
+            if !text_of("/log").contains("say quit") { return .Chosen(.Quit) }
+            // An editor that was told to quit goes.
+            std.sys.Fs.write("/gone", [1u8]) catch { std.sys.IoError { .. } => return .Chosen(.Quit) }
+            return .Message
+        }
+        std.sys.Fs.write("/happenings", waiting.slice(1, waiting.len())) catch { std.sys.IoError { .. } => return .Chosen(.Quit) }
+        if waiting[0] == 9 { .Hotkey } else { .Message }
+    }
+    fn forget_late() { append("/log", "forget") }
+    fn hold(shortcut: Shortcut) -> bool {
+        append("/log", "hold ${shortcut.code}")
+        text_of("/refused") != "${shortcut.code}"
+    }
+    fn release() { append("/log", "release") }
+    fn menu_update(shortcut: str, login: bool) { append("/log", "menu $shortcut") }
+    fn bite() { append("/log", "bite") }
+    fn tell(message: str) { append("/log", "tell $message") }
+    fn screen_allowed() -> bool { !there("/no-screen") }
+    fn ask_for_screen() { append("/log", "ask for the screen") }
+    fn login_on() -> bool { there("/login") }
+    fn set_login(on: bool) fails { bitemark.platform.Error } {
+        if there("/no-login") { fail bitemark.platform.Error.Failed { message: "no login item" } }
+        append("/log", "login $on")
+    }
+    fn copy_file(path: str) -> bool {
+        // The file is still there when it is copied.
+        if !there(path) { return false }
+        append("/log", "copy $path")
+        !there("/no-copy")
+    }
+    fn editor_start() -> Option<bitemark.platform.Link> {
+        if there("/no-editor") { return .None }
+        append("/log", "start")
+        .Some(bitemark.platform.link_of(7))
+    }
+    fn hear(mut link: bitemark.platform.Link) -> bitemark.platform.Heard {
+        let heard = next_heard()
+        // Only this editor is gone.
+        if heard is .Gone { std.sys.Fs.remove("/gone") ?? () }
+        heard
+    }
+    fn say(mut link: bitemark.platform.Link, line: str) -> bool {
+        append("/log", "say $line")
+        true
+    }
+    fn flush(mut link: bitemark.platform.Link) { append("/flushed", "f") }
+}
+
+/// `line` with the path of a temporary capture written as `PNG`.
+priv fn short(line: str) -> str {
+    let at = line.find("/tmp/bitemark-") catch { NotFound => return line.clone() }
+    let end = line.find_from(".png", at) catch { NotFound => return line.clone() }
+    "${line[0..at]}PNG${line[end + 4..line.len()]}"
+}
+
+/// What was asked of the system since the last time. The settings said to each new editor are left
+/// out: one test reads them.
+priv fn logged() -> Vec<str> needs { std.sys.Fs } {
+    let lines: Vec<str> = []
+    for line in text_of("/log").lines() {
+        if !line.starts_with("say keep\t") { lines.push(short(line)) }
+    }
+    std.sys.Fs.remove("/log") ?? ()
+    lines
+}
+
+/// The captures left in the temporary folder.
+priv fn left() -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.list("/tmp")?.len() }
+
+/// The files in the folder of the captures.
+priv fn stored() -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.list("/shots")?.len() }
+
+const COPY_NAME: str = "/shots/Bitemark 1970-01-01 00.00.00.png"
+
+priv fn running(show: bool = true, copy: bool = true, save: bool = false) -> Resident needs { std.sys.Fs } {
+    let r = resident(.En, "/config")
+    r.settings.after = After { show: show, copy: copy, save: save }
+    r.holding = .Some(FIRST)
+    r
+}
+
+priv fn hotkey(mut r: Resident) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    happened(mut r, .Hotkey)
+}
+
+priv fn pick(mut r: Resident, choice: bitemark.platform.Choice) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    happened(mut r, .Chosen(choice))
+}
+
+/// The editor sends `lines`, and the resident program wakes once.
+priv fn hears(mut r: Resident, lines: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    for line in lines { append("/heard", line) }
+    happened(mut r, .Message)
+}
+
+priv fn editor_ends(mut r: Resident, lines: Vec<str> = []) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } fails { std.sys.IoError } {
+    std.sys.Fs.write("/gone", [1u8])?
+    hears(mut r, lines)
+}
+
+test "at start it goes to the menu bar, shows its shortcut and holds it, until it is quit" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        let r = resident(.En, "/config")
+        serve(mut r)?
+        assert r.done
+        assert logged() == ["reside", "menu ⇧⌘2", "hold 19"]
+    }
+}
+
+test "a refused shortcut at start opens Settings" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        std.sys.Fs.write("/refused", std.bytes.of_str("19"))?
+        // The editor says nothing, the menu quits and the editor goes.
+        let r = resident(.En, "/config")
+        serve(mut r)?
+        assert logged() == ["reside", "menu ⇧⌘2", "hold 19", "start", "say held\t0", "say settings\t1", "say quit", "hold 19"]
+        assert r.done
+    }
+}
+
+test "the loop serves what wakes it" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        std.sys.Fs.write("/happenings", [9u8])?
+        let r = resident(.En, "/config")
+        serve(mut r)?
+        assert logged().contains("say open\tPNG\t")
+    }
+}
+
+test "without the permission it is asked for, and Settings opens without a capture" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        std.sys.Fs.write("/no-screen", [1u8])?
+        let r = running()
+        hotkey(mut r)
+        assert logged() == ["ask for the screen", "start", "say held\t1", "say settings\t0"]
+        assert left()? == 0
+    }
+}
+
+test "the editor starts before the capture, and the picture is copied before it is said" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running()
+        hotkey(mut r)
+        // Nothing ever comes from the editor.
+        assert logged() == ["start", "say held\t1", "copy PNG", "bite", "say open\tPNG\t", "forget"]
+        assert left()? == 1
+        pick(mut r, .Screen)
+        assert logged() == ["say expect", "copy PNG", "bite", "say open\tPNG\t", "forget"]
+        pick(mut r, .Delayed)
+        assert logged().contains("copy PNG")
+    }
+}
+
+test "a cancelled capture is said to the editor that was waiting for it" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        std.sys.Fs.write("/cancel", [1u8])?
+        let r = running()
+        hotkey(mut r)
+        assert logged() == ["start", "say held\t1", "say cancelled", "forget"]
+        // Without Show no editor was started.
+        let hidden = running(false)
+        hotkey(mut hidden)
+        assert logged() == ["forget"]
+        assert left()? == 0
+    }
+}
+
+test "a capture that fails is told, and leaves no file" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        std.sys.Fs.write("/fail", [1u8])?
+        let r = running()
+        hotkey(mut r)
+        assert logged() == ["start", "say held\t1", "say cancelled", "tell The screen could not be captured.", "forget"]
+        assert left()? == 0
+    }
+}
+
+test "without Show the capture is copied or saved, the icon bites and no editor opens" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running(false)
+        hotkey(mut r)
+        assert logged() == ["copy PNG", "bite", "forget"]
+        assert left()? == 0 && stored()? == 0
+        let saving = running(false, false, true)
+        hotkey(mut saving)
+        assert logged() == ["bite", "forget"]
+        assert left()? == 0 && stored()? == 1
+        assert std.sys.Fs.read(COPY_NAME)? == std.sys.Fs.read("/png")?
+        // The next one takes a free name.
+        hotkey(mut saving)
+        assert stored()? == 2
+    }
+}
+
+test "the copy goes to the folder of the settings, and its path is said" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        std.sys.Fs.make_dir_all("/mine")?
+        let r = running(true, true, true)
+        r.settings.folder = "/mine"
+        hotkey(mut r)
+        assert logged() == ["start", "say held\t1", "copy PNG", "bite", "say open\tPNG\t/mine/Bitemark 1970-01-01 00.00.00.png", "forget"]
+        assert stored()? == 0
+        // The folder of the system is asked at that moment.
+        r.settings.folder = ""
+        std.sys.Fs.make_dir_all("/second")?
+        std.sys.Fs.write("/system-folder", std.bytes.of_str("/second"))?
+        hotkey(mut r)
+        assert std.sys.Fs.list("/second")?.len() == 1
+    }
+}
+
+test "a copy that fails opens the editor also without Show, and is told" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        std.sys.Fs.write("/no-copy", [1u8])?
+        let r = running(false)
+        hotkey(mut r)
+        assert logged() == ["copy PNG", "start", "say held\t1", "say open\tPNG\t", "tell The capture could not be copied.", "forget", "forget"]
+        assert left()? == 1
+        // With the other one done the icon bites all the same.
+        let both = running(false, true, true)
+        hotkey(mut both)
+        assert logged().contains("bite")
+    }
+}
+
+/// A disk where a copy of a file fails.
+priv layer NoRoom(): std.sys.Fs needs { std.sys.Fs } {
+    fn copy_file_with(r#from: str, to: str, opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        fail std.sys.IoError { kind: .Other { code: 0 }, path: to.clone() }
+    }
+    ..
+}
+
+test "a save that fails leaves no file with the final name, opens the editor and is told" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running(false, false, true)
+        provide { NoRoom() } { hotkey(mut r) }
+        assert logged() == ["start", "say held\t1", "say open\tPNG\t", "tell The capture could not be saved.", "forget", "forget"]
+        assert stored()? == 0 && left()? == 1
+    }
+}
+
+test "the entries for a file, the clipboard and Settings start the editor and say it" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        let r = running()
+        pick(mut r, .OpenFile)
+        assert logged() == ["start", "say held\t1", "say file"]
+        // One that is still without its answer is not asked again.
+        pick(mut r, .OpenFile)
+        pick(mut r, .Clipboard)
+        pick(mut r, .Settings)
+        assert logged() == ["say paste", "say settings\t1"]
+        hears(mut r, ["got"])
+        pick(mut r, .OpenFile)
+        assert logged() == ["say file"]
+        assert r.pending.len() == 3
+        hears(mut r, ["got", "got", "got"])
+        assert r.pending.is_empty()
+    }
+}
+
+test "the login entry changes the login item here" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        let r = running()
+        pick(mut r, .Login)
+        assert logged() == ["login true", "menu ⇧⌘2"]
+        std.sys.Fs.write("/no-login", [1u8])?
+        pick(mut r, .Login)
+        assert logged() == ["menu ⇧⌘2", "tell The login setting could not be changed.", "forget"]
+    }
+}
+
+test "recording lets the shortcut go, and a Use, a Listen and a Keep follow each other" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        let r = running()
+        pick(mut r, .Settings)
+        let _ = logged()
+        hears(mut r, ["got", "record"])
+        assert logged() == ["release"]
+        assert r.holding.is_none()
+        hears(mut r, ["use\tctrl+opt+7", "listen", "keep\tctrl+opt+7\tcopy\t/mine"])
+        assert logged() == ["hold 26", "say held\t1", "hold 26", "say held\t1", "menu ⌃⌥7"]
+        assert r.settings.folder == "/mine" && r.settings.after == After { show: false }
+        // Settings with another shortcut hold it.
+        hears(mut r, ["keep\tshift+cmd+2\tcopy\t"])
+        assert logged() == ["menu ⇧⌘2", "hold 19"]
+    }
+}
+
+test "a refused Use brings the old shortcut back" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        std.sys.Fs.write("/refused", std.bytes.of_str("26"))?
+        let r = running()
+        pick(mut r, .Settings)
+        let _ = logged()
+        hears(mut r, ["got", "record", "use\tctrl+opt+7"])
+        assert logged() == ["release", "hold 26", "hold 19", "say held\t0"]
+        assert r.holding == .Some(FIRST) && r.settings.shortcut == FIRST
+    }
+}
+
+test "a new editor is told first whether the shortcut is held" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        let r = running()
+        r.holding = .None
+        pick(mut r, .Clipboard)
+        assert logged() == ["start", "say held\t0", "say paste"]
+    }
+}
+
+test "an editor that goes before its got is replaced once, and then the capture goes to the folder" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        std.sys.Fs.write("/no-copy", [1u8])?
+        let r = running()
+        hotkey(mut r)
+        pick(mut r, .Clipboard)
+        let _ = logged()
+        editor_ends(mut r)?
+        assert logged() == ["start", "say held\t1", "say open\tPNG\t", "say paste"]
+        assert left()? == 1 && stored()? == 0
+        editor_ends(mut r)?
+        assert logged() == ["tell The editor could not be opened. The capture is saved in your folder.", "forget"]
+        assert left()? == 0 && stored()? == 1
+        assert !r.editing && r.pending.is_empty() && !r.done
+    }
+}
+
+test "a new editor that takes something is replaced too" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        let r = running()
+        pick(mut r, .Clipboard)
+        pick(mut r, .Settings)
+        editor_ends(mut r)?
+        let _ = logged()
+        editor_ends(mut r, ["got"])?
+        assert logged() == ["start", "say held\t1", "say settings\t1"]
+    }
+}
+
+test "without an Open the alert is the one of a window" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        std.sys.Fs.write("/no-editor", [1u8])?
+        let r = running()
+        pick(mut r, .Clipboard)
+        assert logged() == ["tell The window could not be opened.", "forget"]
+        assert r.pending.is_empty()
+    }
+}
+
+test "an Open that no editor takes ends saved in the folder, unless it was already somewhere" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        std.sys.Fs.write("/no-editor", [1u8])?
+        std.sys.Fs.write("/no-copy", [1u8])?
+        let r = running()
+        hotkey(mut r)
+        let log = logged()
+        assert log.contains("tell The editor could not be opened. The capture is saved in your folder.")
+        assert log.contains("tell The capture could not be copied.")
+        assert left()? == 0 && stored()? == 1
+        // On the clipboard it needs no file.
+        std.sys.Fs.remove("/no-copy")?
+        hotkey(mut r)
+        assert logged().contains("tell The window could not be opened.")
+        assert left()? == 0 && stored()? == 1
+        // Saved already, it is not saved twice.
+        let saving = running(true, false, true)
+        hotkey(mut saving)
+        assert logged().contains("tell The editor could not be opened. The capture is saved in your folder.")
+        assert left()? == 0 && stored()? == 2
+    }
+}
+
+test "a capture that cannot be kept anywhere stays where it is, also after the program ends" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        std.sys.Fs.write("/no-editor", [1u8])?
+        std.sys.Fs.write("/no-copy", [1u8])?
+        let r = running()
+        provide { NoRoom() } { hotkey(mut r) }
+        let log = logged()
+        assert log.contains("tell The window could not be opened.")
+        assert log.contains("tell The capture could not be saved.")
+        assert left()? == 1
+        pick(mut r, .Quit)
+        assert r.done && left()? == 1
+    }
+}
+
+test "when the editor goes the shortcut is held again and its files are removed" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running()
+        hotkey(mut r)
+        // It took the capture and went while recording, with the file still there.
+        hears(mut r, ["got", "record"])
+        let _ = logged()
+        assert left()? == 1
+        editor_ends(mut r)?
+        assert logged() == ["hold 19"]
+        assert left()? == 0 && r.files.is_empty() && !r.editing
+    }
+}
+
+test "quit ends at once without an editor" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        let r = running()
+        pick(mut r, .Quit)
+        assert r.done && logged().is_empty()
+    }
+}
+
+test "quit waits for the editor, deaf to the menu and the shortcut until it stays" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running()
+        pick(mut r, .Clipboard)
+        hears(mut r, ["got"])
+        let _ = logged()
+        pick(mut r, .Quit)
+        assert logged() == ["say quit"]
+        hotkey(mut r)
+        pick(mut r, .Area)
+        pick(mut r, .Settings)
+        assert logged().is_empty() && !r.done
+        hears(mut r, ["stay"])
+        pick(mut r, .Settings)
+        assert logged() == ["say settings\t1"]
+        hears(mut r, ["got"])
+        pick(mut r, .Quit)
+        editor_ends(mut r)?
+        assert r.done && !r.editing
+    }
+}
+
+test "Cmd+Q in the editor during a capture gives the capture to a new editor, and stays" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running()
+        pick(mut r, .Clipboard)
+        hears(mut r, ["got"])
+        hotkey(mut r)
+        let _ = logged()
+        // Said while the capture ran, and read after it.
+        editor_ends(mut r, ["quit"])?
+        assert logged() == ["start", "say held\t1", "say open\tPNG\t"]
+        assert !r.done && !r.quitting && left()? == 1
+    }
+}
+
+test "a quit asked in the editor ends both" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running()
+        hotkey(mut r)
+        editor_ends(mut r, ["got", "quit"])?
+        assert r.done && left()? == 0 && stored()? == 0
+    }
+}
+
+test "ending with a capture that no editor took leaves it in the folder" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        std.sys.Fs.write("/no-copy", [1u8])?
+        let r = running()
+        hotkey(mut r)
+        pick(mut r, .Quit)
+        editor_ends(mut r)?
+        assert r.done && left()? == 0 && stored()? == 1
+        // One that is on the clipboard is only removed.
+        std.sys.Fs.remove("/no-copy")?
+        let copied = running()
+        hotkey(mut copied)
+        pick(mut copied, .Quit)
+        editor_ends(mut copied)?
+        assert copied.done && left()? == 0 && stored()? == 1
+    }
+}
+
+test "a new editor is told, after Held, the settings that hold" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        let r = running()
+        pick(mut r, .Clipboard)
+        assert text_of("/log") == "start\nsay held\t1\nsay keep\tshift+cmd+2\tshow+copy\t\nsay paste\n"
+        // The editor could not store them, and passes them on all the same.
+        hears(mut r, ["got", "keep\tctrl+opt+7\tcopy+save\t/mine"])
+        editor_ends(mut r)?
+        let _ = logged()
+        pick(mut r, .Clipboard)
+        assert text_of("/log").contains("say keep\tctrl+opt+7\tcopy+save\t/mine\n")
+    }
+}
+
+test "a capture that was got and is still there when the editor goes is stored first" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        // Only shown: it is nowhere else.
+        let r = running(true, false, false)
+        hotkey(mut r)
+        let _ = logged()
+        editor_ends(mut r, ["got"])?
+        assert logged() == ["tell The editor could not be opened. The capture is saved in your folder.", "forget"]
+        assert left()? == 0 && stored()? == 1
+        // The same when the program ends with it.
+        hotkey(mut r)
+        editor_ends(mut r, ["got", "quit"])?
+        assert r.done && left()? == 0 && stored()? == 2
+        assert logged().contains("tell The editor could not be opened. The capture is saved in your folder.")
+    }
+}
+
+test "one that was got and is on the clipboard is removed without a word" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running()
+        hotkey(mut r)
+        let _ = logged()
+        editor_ends(mut r, ["got"])?
+        assert logged().is_empty()
+        assert left()? == 0 && stored()? == 0
+    }
+}
+
+test "one that cannot be stored stays when the editor goes, and when the program ends" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running(true, false, false)
+        hotkey(mut r)
+        let _ = logged()
+        provide { NoRoom() } { editor_ends(mut r, ["got"])? }
+        assert logged() == ["tell The capture could not be saved.", "forget"]
+        assert left()? == 1
+        // It is not tried again, nor removed.
+        pick(mut r, .Quit)
+        assert r.done && left()? == 1 && logged().is_empty()
+        let ending = running(true, false, false)
+        hotkey(mut ending)
+        pick(mut ending, .Quit)
+        let _ = logged()
+        provide { NoRoom() } { editor_ends(mut ending, ["got"])? }
+        assert ending.done && left()? == 2 && stored()? == 0
+        assert logged().contains("tell The capture could not be saved.")
+    }
+}
+
+test "a Keep does not take the shortcut back while another one is being recorded" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        let r = running()
+        pick(mut r, .Settings)
+        hears(mut r, ["got", "record", "use\tctrl+opt+7", "record"])
+        let _ = logged()
+        hears(mut r, ["keep\tctrl+opt+7\tcopy\t"])
+        assert logged() == ["menu ⌃⌥7"]
+        assert r.holding.is_none()
+        hears(mut r, ["listen"])
+        assert logged() == ["hold 26", "say held\t1"]
+    }
+}
+
+test "a second quit does not wait for an editor that does not answer" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        prepare()?
+        let r = running(true, false, false)
+        hotkey(mut r)
+        pick(mut r, .Quit)
+        assert !r.done
+        let _ = logged()
+        pick(mut r, .Quit)
+        assert r.done
+        assert logged() == ["tell The editor could not be opened. The capture is saved in your folder.", "forget"]
+        assert left()? == 0 && stored()? == 1
+    }
+}
+
+test "what waits to be written to the editor is flushed after reading it" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, FakeShots(), std.sys.Stdio.Null, FakeMachine() } {
+        let r = running()
+        pick(mut r, .Clipboard)
+        assert text_of("/flushed") == ""
+        hears(mut r, ["got"])
+        assert text_of("/flushed") == "f\n"
+        editor_ends(mut r)?
+        assert text_of("/flushed") == "f\n"
+    }
+}

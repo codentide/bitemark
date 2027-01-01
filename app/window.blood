@@ -27,9 +27,13 @@ priv fn now() -> std.time.DateTime needs { std.sys.Clock } {
     std.time.local(at) catch { std.sys.IoError { .. } => std.time.utc(at) }
 }
 
+priv fn without_slash(path: str) -> str {
+    if path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
+}
+
 /// Writes a new file with the PNG, unless the marks are already in one of this folder.
 priv fn save(mut s: State, source: image.Image, font: [u8]) -> Status needs { std.sys.Fs, std.sys.Clock } {
-    if s.saved && s.saved_in == s.folder && is_there(std.path.join(s.folder, s.file)) { return .Saved }
+    if s.saved && without_slash(s.saved_in) == without_slash(s.folder) && is_there(std.path.join(s.folder, s.file)) { return .Saved }
     try {
         let png = bitemark.core.export_png(source, s.doc, font)?
         let path = free_path(s.folder, file_name(now()))?

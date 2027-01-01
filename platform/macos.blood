@@ -207,14 +207,7 @@ priv fn menu_titles(text: MenuText) -> str {
     std.text.join(titles, "\n")
 }
 
-priv fn macos_menu_open(text: MenuText) -> i32 needs { Native } fails { Error } {
-    let titles = menu_titles(text)
-    let fd = Native.menu_open(titles)
-    if fd < 0 { fail Error.Failed { message: "could not add the item to the menu bar" } }
-    fd
-}
-
-/// The choice that a byte of the menu stands for. 0 is what an empty pipe reads as.
+/// The choice that a code of the menu stands for.
 priv fn choice_of(byte: i32) -> Option<Choice> {
     match byte {
         1 => .Some(.Area),
@@ -228,8 +221,6 @@ priv fn choice_of(byte: i32) -> Option<Choice> {
         _ => .None,
     }
 }
-
-priv fn macos_menu_next(fd: i32) -> Option<Choice> needs { Native } { choice_of(Native.menu_read(fd)) }
 
 priv fn macos_menu_update(shortcut: str, login: bool) needs { Native } { Native.menu_update(shortcut, login) }
 

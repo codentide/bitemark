@@ -1,0 +1,478 @@
+namespace bitemark.app
+
+// The program that waits in the menu bar. It never opens a window: it has the menu and the
+// shortcut, takes the captures, and starts the editor for what needs one.
+
+/// What the resident program asks of the system, so that tests can answer for it.
+priv service Machine {
+    fn reside(text: bitemark.platform.MenuText) fails { bitemark.platform.Error };
+    fn wait_next() -> bitemark.platform.Happening;
+    fn forget_late();
+    fn hold(shortcut: Shortcut) -> bool;
+    fn release();
+    fn menu_update(shortcut: str, login: bool);
+    fn bite();
+    fn tell(message: str);
+    fn screen_allowed() -> bool;
+    fn ask_for_screen();
+    fn login_on() -> bool;
+    fn set_login(on: bool) fails { bitemark.platform.Error };
+    fn copy_file(path: str) -> bool;
+    fn editor_start() -> Option<bitemark.platform.Link>;
+    fn hear(mut link: bitemark.platform.Link) -> bitemark.platform.Heard;
+    fn say(mut link: bitemark.platform.Link, line: str) -> bool;
+    fn flush(mut link: bitemark.platform.Link);
+}
+
+priv layer NativeMachine(): Machine needs { bitemark.platform.Native } {
+    fn reside(text: bitemark.platform.MenuText) fails { bitemark.platform.Error } { bitemark.platform.reside(text)? }
+    fn wait_next() -> bitemark.platform.Happening { bitemark.platform.wait_next() }
+    fn forget_late() { bitemark.platform.forget_late() }
+    fn hold(shortcut: Shortcut) -> bool { bitemark.platform.hold_hotkey(shortcut.code, shortcut.mods) }
+    fn release() { bitemark.platform.release_hotkey() }
+    fn menu_update(shortcut: str, login: bool) { bitemark.platform.menu_update(shortcut, login) }
+    fn bite() { bitemark.platform.bite() }
+    fn tell(message: str) { bitemark.platform.tell(message) }
+    fn screen_allowed() -> bool { bitemark.platform.screen_allowed() }
+    fn ask_for_screen() { bitemark.platform.ask_for_screen() }
+    fn login_on() -> bool { bitemark.platform.login_on() }
+    fn set_login(on: bool) fails { bitemark.platform.Error } { bitemark.platform.set_login(on)? }
+    fn copy_file(path: str) -> bool {
+        try { bitemark.platform.copy_file(path)? } catch {
+            bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => return false,
+        }
+        true
+    }
+    fn editor_start() -> Option<bitemark.platform.Link> { bitemark.platform.editor_start() }
+    fn hear(mut link: bitemark.platform.Link) -> bitemark.platform.Heard { bitemark.platform.hear(mut link) }
+    fn say(mut link: bitemark.platform.Link, line: str) -> bool { bitemark.platform.say(mut link, line) }
+    // False means that the other end is gone, which `hear` finds out.
+    fn flush(mut link: bitemark.platform.Link) { let _ = bitemark.platform.flush(mut link) }
+}
+
+/// A capture whose file was named to an editor.
+priv struct Named {
+    path: str,
+    /// Whether the picture is also on the clipboard or in a file.
+    safe: bool,
+}
+
+priv struct Resident {
+    lang: Lang,
+    /// The folder of the settings file.
+    config: str,
+    settings: Settings,
+    /// The shortcut that is held, if any.
+    holding: Option<Shortcut> = .None,
+    /// The channel to the editor, while `editing`.
+    link: bitemark.platform.Link,
+    editing: bool = false,
+    /// Whether this editor stands in for one that went without taking what it was told.
+    replaced: bool = false,
+    /// The requests that the editor has not acknowledged with `Got`, in the order they were asked.
+    pending: Vec<ToEditor> = [],
+    files: Vec<Named> = [],
+    quitting: bool = false,
+    done: bool = false,
+}
+
+priv fn resident(lang: Lang, config: str) -> Resident needs { std.sys.Fs } {
+    Resident { lang: lang, config: config.clone(), settings: load(config), link: bitemark.platform.link_of(-1) }
+}
+
+priv fn menu_text(lang: Lang) -> bitemark.platform.MenuText {
+    let text = strings(lang)
+    bitemark.platform.MenuText {
+        area: text.menu_area.clone(),
+        screen: text.menu_screen.clone(),
+        delayed: text.menu_delayed.clone(),
+        open_file: text.menu_open_file.clone(),
+        clipboard: text.menu_clipboard.clone(),
+        login: text.menu_login.clone(),
+        settings: text.menu_settings.clone(),
+        quit: text.menu_quit.clone(),
+    }
+}
+
+priv fn update_menu(r: Resident) needs { Machine } {
+    let shortcut = std.text.join(shown(r.settings.shortcut), "")
+    Machine.menu_update(shortcut, Machine.login_on())
+}
+
+/// Holds the shortcut of the settings.
+priv fn hold_wanted(mut r: Resident) needs { Machine } {
+    let wanted = r.settings.shortcut
+    r.holding = if Machine.hold(wanted) { .Some(wanted) } else { .None }
+}
+
+/// Tells a failure. An alert stops the program, and what was pressed meanwhile is dropped.
+priv fn alert(r: Resident, failure: Failure, what: str) needs { std.sys.Stdio, Machine } {
+    std.sys.Stdio.eprintln("Bitemark: $what")
+    Machine.tell(alert_text(r.lang, failure))
+    Machine.forget_late()
+}
+
+/// Says a line to the editor, if there is one.
+priv fn send_line(mut r: Resident, line: str) needs { Machine } {
+    if !r.editing { return }
+    // False means that it is going, which `hear` finds out.
+    let _ = Machine.say(mut r.link, line)
+}
+
+/// False when none could be started.
+priv fn start_editor(mut r: Resident) -> bool needs { Machine } {
+    let .Some(link) = Machine.editor_start() else { return false }
+    r.link = link
+    r.editing = true
+    send_line(mut r, editor_line(.Held(r.holding.is_some())))
+    let settings = duplicate(r.settings)
+    send_line(mut r, editor_line(.Keep(move settings)))
+    true
+}
+
+priv fn send_pending(mut r: Resident) needs { Machine } {
+    for i in 0..r.pending.len() {
+        let line = editor_line(r.pending[i])
+        send_line(mut r, line)
+    }
+}
+
+/// Announces to the editor, or to a new one, that a capture is on its way.
+priv fn announce(mut r: Resident) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    if r.editing {
+        send_line(mut r, editor_line(.Expect))
+    } else if !start_editor(mut r) {
+        editor_gone(mut r)
+    }
+}
+
+/// Says a request to the editor, which is started if there is none, and keeps it until its `Got`.
+priv fn deliver(mut r: Resident, move message: ToEditor) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    let line = editor_line(message)
+    r.pending.push(move message)
+    if r.editing {
+        send_line(mut r, line)
+        return
+    }
+    r.replaced = false
+    if start_editor(mut r) {
+        send_pending(mut r)
+    } else {
+        editor_gone(mut r)
+    }
+}
+
+/// The path of the capture of an `Open`, or none for another message.
+priv fn capture_of(message: ToEditor) -> Option<str> {
+    match message {
+        .Open { path, .. } => .Some(path.clone()),
+        .Expect | .Cancelled | .OpenFile | .Paste | .Settings { .. } | .Held(_) | .Keep(_) | .Quit => .None,
+    }
+}
+
+priv fn awaits_capture(r: Resident, path: str) -> bool {
+    for i in 0..r.pending.len() {
+        if capture_of(r.pending[i]) is .Some(other) {
+            if other == path { return true }
+        }
+    }
+    false
+}
+
+priv fn awaits_open(r: Resident) -> bool {
+    for i in 0..r.pending.len() {
+        if capture_of(r.pending[i]).is_some() { return true }
+    }
+    false
+}
+
+priv fn awaits_file(r: Resident) -> bool {
+    for i in 0..r.pending.len() {
+        if r.pending[i] == .OpenFile { return true }
+    }
+    false
+}
+
+/// Writes a copy of the capture in the folder of the settings, or in the one of the system, and
+/// returns its path.
+priv fn stored_copy(r: Resident, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    let folder = if r.settings.folder.is_empty() { bitemark.platform.captures_folder() } else { r.settings.folder.clone() }
+    try {
+        let target = free_path(folder, file_name(now()))?
+        // The copy shows up under its name only when it is whole.
+        let options = std.sys.CopyOptions { overwrite: .FailIfExists, mode: .Default }
+        let _ = std.sys.Fs.copy_file_with(path, target, options)?
+        .Some(target.clone())
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Removes the captures that no request still waiting is about. One that is nowhere else is stored
+/// first, and stays where it is if that fails. Says whether one was stored, and whether one could not be.
+priv fn sweep(mut r: Resident) -> (bool, bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    let stored = false
+    let failed = false
+    let waiting: Vec<Named> = []
+    for file in std.mem.take(mut r.files) {
+        if awaits_capture(r, file.path) {
+            waiting.push(Named { path: file.path.clone(), safe: file.safe })
+            continue
+        }
+        // Most of them are gone: the editor removes what it reads.
+        if !is_there(file.path) { continue }
+        if !file.safe {
+            if stored_copy(r, file.path).is_none() {
+                failed = true
+                continue
+            }
+            stored = true
+        }
+        std.sys.Fs.remove(file.path) ?? ()
+    }
+    r.files = waiting
+    (stored, failed)
+}
+
+priv fn tell_swept(r: Resident, stored: bool, failed: bool) needs { std.sys.Stdio, Machine } {
+    if stored { alert(r, .NoEditor, "the editor could not be opened") }
+    if failed { alert(r, .NotSaved, "the capture could not be saved") }
+}
+
+/// No editor takes what waits: the captures that are nowhere else go to the folder.
+priv fn give_up(mut r: Resident) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    r.replaced = false
+    let in_folder = false
+    for i in 0..r.pending.len() {
+        if r.pending[i] is .Open { saved, .. } {
+            if !saved.is_empty() { in_folder = true }
+        }
+    }
+    r.pending.clear()
+    let (stored, failed) = sweep(mut r)
+    if !in_folder && !stored { alert(r, .Window, "the editor could not be opened") }
+    tell_swept(r, in_folder || stored, failed)
+}
+
+/// Ends the program. No capture is left behind, except one that cannot be kept anywhere else.
+priv fn finish(mut r: Resident) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    r.pending.clear()
+    let (stored, failed) = sweep(mut r)
+    tell_swept(r, stored, failed)
+    r.done = true
+}
+
+/// The editor ended, or could not be started. One new editor gets what the last one did not take.
+priv fn editor_gone(mut r: Resident) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    r.editing = false
+    r.link = bitemark.platform.link_of(-1)
+    // It may have gone while the panel was recording.
+    if r.holding.is_none() { hold_wanted(mut r) }
+    loop {
+        if r.quitting {
+            finish(mut r)
+            return
+        }
+        if r.pending.is_empty() { break }
+        if r.replaced {
+            give_up(mut r)
+            break
+        }
+        r.replaced = true
+        if start_editor(mut r) {
+            send_pending(mut r)
+            break
+        }
+    }
+    let (stored, failed) = sweep(mut r)
+    tell_swept(r, stored, failed)
+}
+
+/// Ends the program now, or when the editor has gone.
+priv fn leave(mut r: Resident) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    if !r.editing {
+        finish(mut r)
+        return
+    }
+    r.quitting = true
+    send_line(mut r, editor_line(.Quit))
+}
+
+/// Copies and saves a capture that was just taken, and gives it to the editor if it is to be shown
+/// or something failed.
+priv fn dispose(mut r: Resident, path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    let after = r.settings.after
+    // The copy goes first: it is what the user waits for.
+    let copied = after.copy && Machine.copy_file(path)
+    let saved = ""
+    if after.save { saved = stored_copy(r, path) ?? "" }
+    let not_copied = after.copy && !copied
+    let not_saved = after.save && saved.is_empty()
+    let safe = copied || !saved.is_empty()
+    if safe { Machine.bite() }
+    if after.show || not_copied || not_saved {
+        r.files.push(Named { path: path.clone(), safe: safe })
+        deliver(mut r, .Open { path: path.clone(), saved: saved.clone() })
+    } else {
+        std.sys.Fs.remove(path) ?? ()
+    }
+    if not_copied { alert(r, .NotCopied, "the capture could not be copied") }
+    if not_saved { alert(r, .NotSaved, "the capture could not be saved") }
+    // After the copy: a click that was waiting can open the menu, which holds all until it closes.
+    Machine.forget_late()
+}
+
+priv fn take_shot(mut r: Resident, shot: bitemark.platform.Shot) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    if !Machine.screen_allowed() {
+        Machine.ask_for_screen()
+        deliver(mut r, .Settings { allowed: false })
+        return
+    }
+    let show = r.settings.after.show
+    // Before the capture, so that the editor is ready when the area is picked.
+    if show { announce(mut r) }
+    let taken: Option<bitemark.platform.CaptureFile> = try { .Some(bitemark.platform.capture_file(shot)?) } catch {
+        bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => .None,
+    }
+    match move taken {
+        .Some(.Taken { path }) => dispose(mut r, path),
+        .Some(.Cancelled) => {
+            if show { send_line(mut r, editor_line(.Cancelled)) }
+            Machine.forget_late()
+        }
+        .None => {
+            if show { send_line(mut r, editor_line(.Cancelled)) }
+            alert(r, .Capture, "the screen could not be captured")
+        }
+    }
+}
+
+priv fn toggle_login(r: Resident) needs { std.sys.Stdio, Machine } {
+    let changed = try {
+        Machine.set_login(!Machine.login_on())?
+        true
+    } catch {
+        bitemark.platform.Error.Unsupported | bitemark.platform.Error.Failed { .. } => false,
+    }
+    update_menu(r)
+    if !changed { alert(r, .Login, "the login item could not be changed") }
+}
+
+priv fn offer_settings(mut r: Resident) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    deliver(mut r, .Settings { allowed: Machine.screen_allowed() })
+}
+
+priv fn chose(mut r: Resident, choice: bitemark.platform.Choice) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    match choice {
+        .Area => take_shot(mut r, .Area),
+        .Screen => take_shot(mut r, .Screen),
+        .Delayed => take_shot(mut r, .Delayed),
+        // One file dialog is enough.
+        .OpenFile => {
+            if !awaits_file(r) { deliver(mut r, .OpenFile) }
+        }
+        .Clipboard => deliver(mut r, .Paste),
+        .Login => toggle_login(r),
+        .Settings => offer_settings(mut r),
+        .Quit => leave(mut r),
+    }
+}
+
+priv fn from_editor(mut r: Resident, move message: ToResident) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    match move message {
+        .Got => {
+            r.replaced = false
+            let _ = r.pending.remove(0) catch { NotFound => return }
+        }
+        .Record => {
+            Machine.release()
+            r.holding = .None
+        }
+        .Listen => {
+            hold_wanted(mut r)
+            send_line(mut r, editor_line(.Held(r.holding.is_some())))
+        }
+        .Use(next) => {
+            let accepted = Machine.hold(next)
+            if accepted {
+                r.settings.shortcut = next
+                r.holding = .Some(next)
+            } else {
+                hold_wanted(mut r)
+            }
+            send_line(mut r, editor_line(.Held(accepted)))
+        }
+        .Keep(settings) => {
+            r.settings = move settings
+            update_menu(r)
+            // While a shortcut is being recorded none is held, and `Listen` brings it back.
+            if r.holding is .Some(held) {
+                if held != r.settings.shortcut { hold_wanted(mut r) }
+            }
+        }
+        .Stay => r.quitting = false
+        .Quit => {
+            // A capture was taken while the editor was leaving: another one gets it.
+            if awaits_open(r) {
+                r.quitting = false
+            } else {
+                leave(mut r)
+            }
+        }
+    }
+}
+
+/// Takes every line that the editor has sent: one already read does not wake `wait_next` again.
+priv fn read_editor(mut r: Resident) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    while r.editing && !r.done {
+        match Machine.hear(mut r.link) {
+            .Line(line) => {
+                match resident_message(line) {
+                    .Some(message) => from_editor(mut r, move message),
+                    .None => {}
+                }
+            }
+            .Nothing => break,
+            .Gone => {
+                editor_gone(mut r)
+                break
+            }
+        }
+    }
+    if r.editing { Machine.flush(mut r.link) }
+}
+
+priv fn happened(mut r: Resident, what: bitemark.platform.Happening) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } {
+    match what {
+        // While it is quitting, only the editor is listened to. Quitting again does not wait for it:
+        // one that hangs, or has a dialog open, must not keep the program from closing.
+        .Chosen(choice) => {
+            if !r.quitting {
+                chose(mut r, choice)
+            } else if choice == .Quit {
+                finish(mut r)
+            }
+        }
+        .Hotkey => {
+            if !r.quitting { take_shot(mut r, .Area) }
+        }
+        .Message => read_editor(mut r),
+    }
+}
+
+/// Makes the program wait in the menu bar, and serves it until it quits.
+priv fn serve(mut r: Resident) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, Machine } fails { bitemark.platform.Error } {
+    Machine.reside(menu_text(r.lang))?
+    update_menu(r)
+    hold_wanted(mut r)
+    // The shortcut is taken: Settings is where another one is chosen.
+    if r.holding.is_none() { offer_settings(mut r) }
+    while !r.done {
+        let what = Machine.wait_next()
+        happened(mut r, what)
+    }
+}
+
+/// Waits in the menu bar until the user quits.
+pub fn run_resident(lang: Lang) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, bitemark.platform.Native } fails { bitemark.platform.Error } {
+    let r = resident(lang, bitemark.platform.settings_folder())
+    provide { NativeMachine() } { serve(mut r)? }
+}

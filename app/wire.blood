@@ -3,8 +3,9 @@ namespace bitemark.app
 // The messages between the process that waits and the one that edits: one line each, a word and
 // its fields after tabs. The last field takes the rest of the line.
 
-/// What the editor is told. `saved` is empty or absolute, and `path` has no tab.
-@derive(Eq) pub enum ToEditor { Expect, Cancelled, Open { path: str, saved: str }, OpenFile, Paste, Settings { allowed: bool }, Held(bool), Quit }
+/// What the editor is told. `saved` is empty or absolute, and `path` has no tab. `Keep` carries the
+/// settings that hold, whether or not they are stored.
+@derive(Eq) pub enum ToEditor { Expect, Cancelled, Open { path: str, saved: str }, OpenFile, Paste, Settings { allowed: bool }, Held(bool), Keep(Settings), Quit }
 
 /// What the editor answers.
 @derive(Eq) pub enum ToResident { Got, Record, Listen, Use(Shortcut), Keep(Settings), Stay, Quit }
@@ -18,6 +19,7 @@ pub fn editor_line(m: ToEditor) -> str {
         .Paste => "paste",
         .Settings { allowed } => "settings\t${written_flag(allowed)}",
         .Held(held) => "held\t${written_flag(held)}",
+        .Keep(s) => written_keep(s),
         .Quit => "quit",
     }
 }
@@ -48,6 +50,10 @@ pub fn editor_message(line: str) -> Option<ToEditor> {
             let .Some(held) = read_flag(rest) else { return .None }
             .Some(.Held(held))
         }
+        "keep" => {
+            let .Some(settings) = read_keep(rest) else { return .None }
+            .Some(.Keep(move settings))
+        }
         _ => .None,
     }
 }
@@ -58,7 +64,7 @@ pub fn resident_line(m: ToResident) -> str {
         .Record => "record",
         .Listen => "listen",
         .Use(shortcut) => "use\t${written_shortcut(shortcut)}",
-        .Keep(s) => "keep\t${written_shortcut(s.shortcut)}\t${written_after(s.after)}\t${s.folder}",
+        .Keep(s) => written_keep(s),
         .Stay => "stay",
         .Quit => "quit",
     }
@@ -81,15 +87,28 @@ pub fn resident_message(line: str) -> Option<ToResident> {
             .Some(.Use(shortcut))
         }
         "keep" => {
-            let .Some((keys, more)) = split_tab(rest) else { return .None }
-            let .Some((steps, folder)) = split_tab(more) else { return .None }
-            let .Some(shortcut) = read_shortcut(keys) else { return .None }
-            let .Some(after) = read_after(steps) else { return .None }
-            .Some(.Keep(Settings { shortcut: shortcut, folder: folder.clone(), after: after }))
+            let .Some(settings) = read_keep(rest) else { return .None }
+            .Some(.Keep(move settings))
         }
         _ => .None,
     }
 }
+
+priv fn written_keep(s: Settings) -> str {
+    "keep\t${written_shortcut(s.shortcut)}\t${written_after(s.after)}\t${s.folder}"
+}
+
+/// The fields of a `keep` line, or none if one of them is not valid.
+priv fn read_keep(fields: str) -> Option<Settings> {
+    let .Some((keys, more)) = split_tab(fields) else { return .None }
+    let .Some((steps, folder)) = split_tab(more) else { return .None }
+    let .Some(shortcut) = read_shortcut(keys) else { return .None }
+    let .Some(after) = read_after(steps) else { return .None }
+    .Some(Settings { shortcut: shortcut, folder: folder.clone(), after: after })
+}
+
+/// Settings of its own, to be carried by a message.
+priv fn duplicate(s: Settings) -> Settings { Settings { shortcut: s.shortcut, folder: s.folder.clone(), after: s.after } }
 
 /// What comes before the first tab, and what follows it.
 priv fn split_tab(content: str) -> Option<(str, str)> {

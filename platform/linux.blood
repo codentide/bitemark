@@ -10,10 +10,6 @@ priv fn linux_fonts() -> Fonts fails { Error } { fail Error.Unsupported }
 
 priv fn linux_paste_png() -> Option<Vec<u8>> fails { Error } { fail Error.Unsupported }
 
-priv fn linux_menu_open(_text: MenuText) -> i32 fails { Error } { fail Error.Unsupported }
-
-priv fn linux_menu_next(_fd: i32) -> Option<Choice> { .None }
-
 priv fn linux_menu_update(_shortcut: str, _login: bool) {}
 
 priv fn linux_bring_forward() {}

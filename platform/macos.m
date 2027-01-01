@@ -12,7 +12,7 @@
 #include <unistd.h>
 
 // The entries in the order of the menu. The tag of each one is its position plus 1, which is the
-// byte written when it is chosen.
+// code queued when it is chosen.
 enum { BM_AREA, BM_SCREEN, BM_DELAYED, BM_OPEN_FILE, BM_CLIPBOARD, BM_LOGIN, BM_SETTINGS, BM_QUIT, BM_ENTRIES };
 
 // The codes of the queue of `bm_wait_next`: a choice is its tag, and then come these two.
@@ -37,7 +37,6 @@ static bool bm_login_enabled(void) {
 
 @interface BMTray : NSObject <NSMenuDelegate> {
 @public
-    int out;
     NSStatusItem *item;
     NSMenu *menu;
 }
@@ -46,14 +45,7 @@ static bool bm_login_enabled(void) {
 
 @implementation BMTray
 - (void)pick:(NSMenuItem *)sender {
-    uint8_t byte = (uint8_t)sender.tag;
-    // Without a pipe this is the resident program, which has a queue.
-    if (out < 0) {
-        bm_push(byte);
-        return;
-    }
-    // The pipe does not block: a choice is dropped only if thousands are waiting.
-    (void)write(out, &byte, 1);
+    bm_push((int)sender.tag);
 }
 
 // The tick is asked each time, since the login item can be changed in the system settings.
@@ -69,18 +61,6 @@ static BMTray *bm_tray;
 static NSString *bm_string(const uint8_t *bytes, size_t len) {
     if (len == 0) return @"";
     return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
-}
-
-static bool bm_pipe(int ends[2]) {
-    if (pipe(ends) != 0) return false;
-    for (int i = 0; i < 2; i++) {
-        if (fcntl(ends[i], F_SETFL, O_NONBLOCK) != 0 || fcntl(ends[i], F_SETFD, FD_CLOEXEC) != 0) {
-            close(ends[0]);
-            close(ends[1]);
-            return false;
-        }
-    }
-    return true;
 }
 
 // A template image: only its alpha counts, and the system tints it. `bite` is how far down the
@@ -158,34 +138,14 @@ static void bm_set_shortcut(NSMenuItem *entry, NSString *shortcut) {
     entry.keyEquivalentModifierMask = equivalent.length > 0 ? modifiers : 0;
 }
 
-// `out` is where the choices are written, or -1 for them to go to the queue.
-static void bm_tray_open(NSArray<NSString *> *names, int out) {
+static void bm_tray_open(NSArray<NSString *> *names) {
     BMTray *tray = [BMTray new];
-    tray->out = out;
     tray->menu = bm_menu(names, tray);
     tray->item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     tray->item.button.image = bm_icon(0);
     tray->item.button.accessibilityLabel = @"Bitemark";
     tray->item.menu = tray->menu;
     bm_tray = tray;
-}
-
-// `titles` is the eight titles, one per line. Returns the descriptor to read the choices from, or -1.
-int32_t bm_menu_open(const uint8_t *titles, size_t len) {
-    @autoreleasepool {
-        NSArray<NSString *> *names = [bm_string(titles, len) componentsSeparatedByString:@"\n"];
-        int ends[2];
-        if (names.count != BM_ENTRIES || !bm_pipe(ends)) return -1;
-        [NSApplication sharedApplication];
-        bm_tray_open(names, ends[1]);
-        return ends[0];
-    }
-}
-
-// The next chosen byte, or 0 when there is none.
-int32_t bm_menu_read(int32_t fd) {
-    uint8_t byte = 0;
-    return read(fd, &byte, 1) == 1 ? byte : 0;
 }
 
 void bm_menu_update(const uint8_t *shortcut, size_t len, bool login) {
@@ -265,7 +225,7 @@ int32_t bm_set_login(bool on) {
 // The application does not retain its delegate.
 static BMResident *bm_resident;
 
-// `titles` as in `bm_menu_open`. 0 on success, -1 on error.
+// `titles` is the eight titles, one per line. 0 on success, -1 on error.
 int32_t bm_reside(const uint8_t *titles, size_t len) {
     @autoreleasepool {
         NSArray<NSString *> *names = [bm_string(titles, len) componentsSeparatedByString:@"\n"];
@@ -280,7 +240,7 @@ int32_t bm_reside(const uint8_t *titles, size_t len) {
                                                         andSelector:@selector(quitAsked:reply:)
                                                       forEventClass:kCoreEventClass
                                                          andEventID:kAEQuitApplication];
-        bm_tray_open(names, -1);
+        bm_tray_open(names);
         return 0;
     }
 }

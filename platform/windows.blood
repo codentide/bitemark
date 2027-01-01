@@ -10,10 +10,6 @@ priv fn windows_fonts() -> Fonts fails { Error } { fail Error.Unsupported }
 
 priv fn windows_paste_png() -> Option<Vec<u8>> fails { Error } { fail Error.Unsupported }
 
-priv fn windows_menu_open(_text: MenuText) -> i32 fails { Error } { fail Error.Unsupported }
-
-priv fn windows_menu_next(_fd: i32) -> Option<Choice> { .None }
-
 priv fn windows_menu_update(_shortcut: str, _login: bool) {}
 
 priv fn windows_bring_forward() {}

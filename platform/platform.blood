@@ -28,8 +28,6 @@ pub struct MenuText {
 
 /// What the program asks of the system through its own native code.
 pub extern service Native {
-    fn menu_open(titles: [u8]) -> i32 = "bm_menu_open"
-    fn menu_read(fd: i32) -> i32 = "bm_menu_read"
     fn menu_update(shortcut: [u8], login: bool) = "bm_menu_update"
     fn bring_forward() = "bm_bring_forward"
     fn screen_allowed() -> bool = "bm_screen_allowed"
@@ -236,24 +234,6 @@ pub fn paste_png() -> Option<Vec<u8>> needs { ui.desktop.Host } fails { Error } 
         .MacOs => macos_paste_png()?,
         .Windows => windows_paste_png()?,
         .Linux | .Wasm => linux_paste_png()?,
-    }
-}
-
-/// Puts the item in the menu bar. The descriptor it returns becomes readable on each choice.
-pub fn menu_open(text: MenuText) -> i32 needs { Native } fails { Error } {
-    match std.os.target() {
-        .MacOs => macos_menu_open(text)?,
-        .Windows => windows_menu_open(text)?,
-        .Linux | .Wasm => linux_menu_open(text)?,
-    }
-}
-
-/// Takes one choice from the descriptor of `menu_open`, without waiting for one.
-pub fn menu_next(fd: i32) -> Option<Choice> needs { Native } {
-    match std.os.target() {
-        .MacOs => macos_menu_next(fd),
-        .Windows => windows_menu_next(fd),
-        .Linux | .Wasm => linux_menu_next(fd),
     }
 }
 

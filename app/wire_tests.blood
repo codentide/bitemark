@@ -16,6 +16,8 @@ test "each message to the editor is a line, and reads back" {
         (.Settings { allowed: false }, "settings\t0"),
         (.Held(true), "held\t1"),
         (.Held(false), "held\t0"),
+        (.Keep(Settings {}), "keep\tshift+cmd+2\tshow+copy\t"),
+        (.Keep(chosen()), "keep\tctrl+opt+b\tshow+copy+save\t/Users/a b/x\ty "),
         (.Quit, "quit"),
     ]
     for i in 0..cases.len() {
@@ -50,7 +52,7 @@ test "each message to the resident is a line, and reads back" {
 }
 
 test "any other line to the editor reads as none" {
-    for line in ["", "got", "Expect", "expect\t", "quit\t1", "open", "open\t/a", "open\t/a\tb.png", "open\t/a\tb\t/c", "settings", "settings\t", "settings\t2", "settings\t1\t", "held", "held\ttrue"] {
+    for line in ["", "got", "Expect", "expect\t", "quit\t1", "open", "open\t/a", "open\t/a\tb.png", "open\t/a\tb\t/c", "settings", "settings\t", "settings\t2", "settings\t1\t", "held", "held\ttrue", "keep", "keep\tshift+cmd+2\tcopy", "keep\tcmd+c\tcopy\t", "keep\tshift+cmd+2\t\t"] {
         assert editor_message(line).is_none()
     }
 }
